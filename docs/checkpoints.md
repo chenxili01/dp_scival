@@ -31,3 +31,15 @@ expression and a dimer worked out by hand. `pytest`: 122 passed.
 
 Baseline store without overwrite, sequential runner with exception isolation.
 `pytest`: 161 passed.
+
+## Stage 5: quality assurance
+
+- Full suite: 180 passed. T01 to T12 and all four examples are covered end to end.
+- Wheel installed without backends: 153 passed, 15 skipped (all need tblite or OpenMM).
+- Python 3.10, NumPy 1.24.0, tblite 0.4.0, OpenMM 8.1.1: 180 passed.
+- Python 3.12, tblite 0.6.0, OpenMM 8.4.0: 180 passed.
+- tblite 0.5.0 on Python 3.10: not tested, no wheel for this machine and its build failed.
+- Random energy noise of 1e-10 to 1e-6 eV on the correct harmonic potential, 1200 runs of the
+  gradient check: only PASS or INCONCLUSIVE, no false FAIL.
+- 14 deliberate defects put into the SDK one at a time (sign, units, tolerances, error
+  estimates, checks): the unit and integration tests caught all of them.
