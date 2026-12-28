@@ -15,3 +15,8 @@ specify was measured directly on distorted water:
 
 Models, interfaces, result type, units, validity and comparability checks.
 `pytest`: 49 passed.
+
+## Stage 2: scientific validation
+
+Custom adapter, comparison, energy-force and translation validators, V1 to V4 faults.
+The harmonic potential is checked against a hand calculation. `pytest`: 91 passed.
