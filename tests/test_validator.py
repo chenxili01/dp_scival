@@ -10,9 +10,9 @@ from pathlib import Path
 
 import numpy as np
 
-import potentials as p
-import validator as v
-from compare import assert_same, compare_records, read_h5, write_h5
+from ffvalidator import potentials as p
+from ffvalidator import validator as v
+from ffvalidator.compare import assert_same, compare_records, read_h5, write_h5
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 METHANOL = v.read_molecule(EXAMPLES / "methanol.xyz")

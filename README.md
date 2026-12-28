@@ -3,7 +3,7 @@
 Validates the energy and forces that a potential gives for a molecule.
 
 ```python
-from validator import ForceFieldValidator
+from ffvalidator import ForceFieldValidator
 
 validator = ForceFieldValidator()
 validator.validate("methanol.xyz", "methanol_morse.json", scans=[(0, 1)])   # scan bond 0-1
@@ -25,6 +25,8 @@ python -m unittest discover tests
 ```
 
 ## The class
+
+The code is in `src/ffvalidator/`.
 
 | Method | Does | Module behind it |
 |---|---|---|
@@ -61,7 +63,7 @@ VeloxChem style; `validator.ostream.mute()` turns it off.
 `validator.compare(path)` compares the records of this session. Two files are compared with
 
 ```bash
-python compare.py baseline.h5 new.h5 --energy-limit 1e-4 --force-limit 1e-3
+ffvalidator-compare baseline.h5 new.h5 --energy-limit 1e-4 --force-limit 1e-3
 ```
 
 It reports the energy difference and the atom with the largest force difference, lists every atom over

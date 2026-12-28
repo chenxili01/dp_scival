@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from validator import ForceFieldValidator
+from ffvalidator import ForceFieldValidator
 
 os.chdir(Path(__file__).parent)
 

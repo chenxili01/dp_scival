@@ -2,7 +2,7 @@
 
 This serves two purposes: another machine, or a new version against a baseline.
 
-    python compare.py baseline.h5 new.h5
+    ffvalidator-compare baseline.h5 new.h5
 """
 
 import argparse
@@ -12,7 +12,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from potentials import OutputStream
+from .potentials import OutputStream
 
 # --- h5 files ---------------------------------------------------------------------------------
 
@@ -178,7 +178,8 @@ def compare_records(
     return outcome
 
 
-if __name__ == "__main__":
+def main():
+    """Command line entry point; exits with 1 unless every record passes."""
     parser = argparse.ArgumentParser(description="Compare two h5 files record by record.")
     parser.add_argument("reference")
     parser.add_argument("new")

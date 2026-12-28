@@ -24,8 +24,8 @@ import openmm
 import veloxchem as vlx
 import xtb
 
-from compare import atoms_over_limit, compare_records, read_h5, write_h5
-from potentials import OutputStream, load_potential, make_xml, potential_name, xtb_potential
+from .compare import atoms_over_limit, compare_records, read_h5, write_h5
+from .potentials import OutputStream, load_potential, make_xml, potential_name, xtb_potential
 
 # --- molecule ---------------------------------------------------------------------------------
 
