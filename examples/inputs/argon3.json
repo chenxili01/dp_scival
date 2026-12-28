@@ -1,0 +1,7 @@
+{
+  "symbols": ["Ar", "Ar", "Ar"],
+  "positions": [[0.0, 0.0, 0.0], [3.6, 0.2, 0.0], [1.5, 3.9, 0.3]],
+  "length_unit": "Å",
+  "method": "lennard-jones",
+  "parameters": {"sigma": 3.405, "epsilon": 0.01032}
+}

@@ -20,3 +20,9 @@ Models, interfaces, result type, units, validity and comparability checks.
 
 Custom adapter, comparison, energy-force and translation validators, V1 to V4 faults.
 The harmonic potential is checked against a hand calculation. `pytest`: 91 passed.
+
+## Stage 3: backends
+
+tblite 0.8.0 and OpenMM 8.6.1, real calculations. xTB is checked against the SiH4 energy in
+the tblite documentation and against raw tblite output; OpenMM against the analytical
+expression and a dimer worked out by hand. `pytest`: 122 passed.
