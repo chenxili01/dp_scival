@@ -43,3 +43,7 @@ Baseline store without overwrite, sequential runner with exception isolation.
   gradient check: only PASS or INCONCLUSIVE, no false FAIL.
 - 14 deliberate defects put into the SDK one at a time (sign, units, tolerances, error
   estimates, checks): the unit and integration tests caught all of them.
+
+## Stage 6: delivery
+
+README (its first example was executed), test report, batch report, requirements review.
