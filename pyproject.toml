@@ -10,4 +10,4 @@ requires-python = ">=3.10"
 # VeloxChem, OpenMM, xtb-python, NumPy and h5py come from conda, see environment.yml.
 
 [tool.setuptools]
-py-modules = ["validator", "compare"]
+py-modules = ["validator", "potentials", "compare"]

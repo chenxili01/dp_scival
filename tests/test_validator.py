@@ -3,12 +3,14 @@
 import contextlib
 import copy
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 import numpy as np
 
+import potentials as p
 import validator as v
 from compare import assert_same, compare_files
 
@@ -35,7 +37,7 @@ H2_XML = """<ForceField>
 
 
 def h2(formula):
-    return v.openmm_potential(H2_INFO, H2_XML.format(formula))
+    return p.openmm_potential(p.xml_system(H2_INFO, H2_XML.format(formula)))
 
 
 def compute(cases, **settings):
@@ -56,15 +58,15 @@ def quiet():
 class Energies(unittest.TestCase):
     def test_xtb_matches_published_energy(self):
         # SiH4 with GFN2-xTB, from the tblite documentation: -3.7632337506836944 Hartree.
-        d = 1.617683897558 * v.BOHR
+        d = 1.617683897558 * p.BOHR
         silane = {"elements": ["Si", "H", "H", "H", "H"], "charge": 0, "multiplicity": 1}
         x = [[0, 0, 0], [d, d, -d], [-d, -d, -d], [d, -d, d], [-d, d, d]]
-        energy, _ = v.xtb_potential(silane, x)
-        self.assertAlmostEqual(energy, -3.7632337506836944 * v.HARTREE, places=5)
+        energy, _ = p.xtb_potential(silane, x)
+        self.assertAlmostEqual(energy, -3.7632337506836944 * p.HARTREE, places=5)
 
     def test_xtb_uses_the_charge(self):
         cation = {**INFO, "charge": 1, "multiplicity": 2}
-        self.assertGreater(v.xtb_potential(cation, X)[0] - v.xtb_potential(INFO, X)[0], 5)
+        self.assertGreater(p.xtb_potential(cation, X)[0] - p.xtb_potential(INFO, X)[0], 5)
 
     def test_openmm_units_and_sign_by_hand(self):
         # E = k/2 (r - r0)^2 with k = 96485 kJ/mol/nm^2 = 10 eV/Å^2, stretched by 0.1 Å:
@@ -76,7 +78,7 @@ class Energies(unittest.TestCase):
 
 class GradientCheck(unittest.TestCase):
     def setUp(self):
-        self.potential = v.openmm_potential(INFO, GAFF)
+        self.potential = p.openmm_potential(p.xml_system(INFO, GAFF))
 
     def test_reversed_force_fails(self):
         def reversed_force(x):
@@ -102,7 +104,7 @@ class GradientCheck(unittest.TestCase):
 
 class ScanCheck(unittest.TestCase):
     def check(self, xml, values=SCANS["C-O"][1]):
-        return v.check_scan(INFO, v.openmm_potential(INFO, xml), (0, 1), values, 0.02)
+        return v.check_scan(INFO, p.openmm_potential(p.xml_system(INFO, xml)), (0, 1), values, 0.02)
 
     def test_wrong_equilibrium_fails(self):
         self.assertIn(CO_LENGTH, GAFF)
@@ -139,6 +141,108 @@ class ScanCheck(unittest.TestCase):
                 v.scan_geometries(info, atoms, [1.0])
 
 
+class JsonPotential(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "p.json"
+        self.terms = json.loads((EXAMPLES / "methanol_morse.json").read_text(encoding="utf-8"))
+        self.morse, self.harmonic, self.angle = self.terms[:3]
+
+    def run_terms(self, text=None):
+        self.path.write_text(text or json.dumps(self.terms), encoding="utf-8")
+        return compute({"molecule": METHANOL, "potential": self.path})
+
+    def assert_error(self, message, text=None):
+        record, _ = self.run_terms(text)
+        self.assertEqual(record["status"], "ERROR")
+        self.assertRegex(record["error"], message)
+
+    def test_same_as_xml(self):
+        x = X + np.random.default_rng(0).normal(0, 0.05, X.shape)
+        for name in ("methanol_gaff", "methanol_morse"):
+            (e1, f1), (e2, f2) = (
+                p.load_potential(EXAMPLES / f"{name}.{kind}", INFO)["evaluate"](x)
+                for kind in ("xml", "json")
+            )
+            self.assertAlmostEqual(e1, e2, places=10)
+            np.testing.assert_allclose(f1, f2, atol=1e-10)
+
+    def test_rules_hold(self):
+        record, _ = self.run_terms()
+        self.assertEqual(record["checks"]["form"], {"status": "PASS", "rules": 20, "failed": []})
+
+    def test_broken_rules_are_named(self):
+        # Without the square the curve is no potential well: slope D*a at r0 instead of 0.
+        self.morse["form"] = "D*(1-exp(-a*(r-r0)))"
+        record, text = self.run_terms()
+        self.assertEqual(record["checks"]["form"]["status"], "FAIL")
+        self.assertEqual(record["status"], "FAIL")
+        self.assertIn("bond c3-oh: slope at r = r0 is 6554.8, expected 0", text)
+        # The formula is wrong but consistent, so the gradient check cannot see it.
+        self.assertEqual(record["checks"]["gradient"]["status"], "PASS")
+
+    def test_rule_without_a_value_fails(self):
+        self.morse["rules"] = [{"at": "r0", "energy": "log(-D)"}]
+        record, _ = self.run_terms()
+        self.assertEqual(record["checks"]["form"]["status"], "FAIL")
+
+    def test_no_rules_no_form_check(self):
+        for term in self.terms:
+            term.pop("rules", None)
+        record, _ = self.run_terms()
+        self.assertEqual(list(record["checks"]), ["gradient"])
+
+    def test_layout_does_not_change_the_id_but_a_parameter_does(self):
+        first, _ = self.run_terms()
+        second, _ = self.run_terms(json.dumps(self.terms, indent=7))
+        self.assertEqual(first["hash"], second["hash"])
+        self.morse["parameters"]["c3-oh"]["D"] = 351
+        self.assertNotEqual(first["hash"], self.run_terms()[0]["hash"])
+
+    def test_reversed_type_order_is_the_same_bond(self):
+        first, _ = self.run_terms()
+        self.morse["parameters"] = {"oh-c3": self.morse["parameters"]["c3-oh"]}
+        self.assertEqual(first["energy"], self.run_terms()[0]["energy"])
+
+    def test_missing_and_repeated_terms(self):
+        self.terms.append(copy.deepcopy(self.morse))
+        self.assert_error("more than one bond term.*c3-oh")
+        self.terms = self.terms[1:-1]
+        self.assert_error("no bond term.*c3-oh")
+
+    def test_missing_torsion_and_unused_type_only_warn(self):
+        self.terms = [t for t in self.terms if t["kind"] != "torsion"]
+        self.harmonic["parameters"]["c3-cl"] = {"k": 1.0, "r0": 0.2}
+        record, text = self.run_terms()
+        self.assertEqual(record["status"], "PASS")
+        self.assertIn("* Warning * no torsion term", text)
+        self.assertIn("* Warning * bond parameters ['c3-cl'] are not used", text)
+
+    def test_undefined_parameter(self):
+        self.morse["form"] = "D*(r-r00)^2"
+        self.assert_error("r00")
+
+    def test_malformed_files(self):
+        good = {"kind": "bond", "form": "k*r", "parameters": {"c3-oh": {"k": 1}}}
+        for change in (
+            {"kind": "bnd"},
+            {"color": 1},
+            {"scale14": 0.5},
+            {"parameters": {}},
+            {"parameters": {"c3-oh": {"k": 1}, "c3-h1": {"q": 1}}},
+            {"parameters": {"c3-oh": {"r": 1}}},
+            {"rules": [{"energy": "0"}]},
+            {"rules": [{"at": "1"}]},
+            {"rules": [{"at": "1", "enrgy": "0"}]},
+        ):
+            with self.subTest(change):
+                self.assert_error("ValueError", json.dumps([{**good, **change}]))
+        self.assert_error("ValueError", "[]")
+        self.assert_error("JSONDecodeError", "[{")
+        self.assert_error("given twice", '[{"kind": "bond", "kind": "angle"}]')
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -163,7 +267,7 @@ class Files(unittest.TestCase):
         self.assertIn("* Warning * ", text)
 
     def test_generated_xml_uses_gaff_values(self):
-        v.make_xml(METHANOL, self.directory / "new.xml", quiet())
+        p.make_xml(METHANOL, self.directory / "new.xml", quiet())
         self.assertIn(CO_LENGTH, (self.directory / "new.xml").read_text(encoding="utf-8"))
 
     def test_python_in_xml_is_refused(self):
@@ -171,7 +275,7 @@ class Files(unittest.TestCase):
         for tag in ("Script", "InitializationScript", "Include"):
             path.write_text(f"<ForceField><{tag}>x</{tag}></ForceField>", encoding="utf-8")
             with self.assertRaises(ValueError):
-                v.read_xml(path)
+                p.read_xml(path)
 
     def test_h5_round_trip_and_no_overwriting(self):
         record, _ = compute(CASE)

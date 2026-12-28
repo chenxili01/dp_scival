@@ -1,20 +1,15 @@
 """Validate the potential of a molecule against its own energy and against xTB.
 
-A potential is an OpenMM force field XML file, ``"xtb"``, or a Python function
-``f(info, positions) -> (energy, forces)``. ``ForceFieldValidator`` runs the checks, and
-``write_h5`` / ``read_h5`` store the records.
+``ForceFieldValidator`` runs the checks, ``write_h5`` and ``read_h5`` store the records. The
+accepted potentials are described in ``potentials.py``.
 Units: Å, eV, eV/Å; angles in degrees; atom indices start at 0.
 """
 
 import hashlib
-import inspect
-import io
 import json
 import platform
 import re
 import sys
-import tempfile
-import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
@@ -23,14 +18,8 @@ import numpy as np
 import openmm
 import veloxchem as vlx
 import xtb
-from openmm import app
-from xtb.interface import Calculator as XTBCalculator
-from xtb.libxtb import VERBOSITY_MUTED
-from xtb.utils import get_method
 
-HARTREE = 27.211386245988  # eV
-BOHR = 0.529177210903  # Å
-KJ_MOL = 1 / 96.48533212331  # eV
+from potentials import load_potential, xtb_potential
 
 
 class OutputStream(vlx.OutputStream):
@@ -78,101 +67,6 @@ def describe(molecule):
         "charge": int(molecule.get_charge()),
         "multiplicity": int(molecule.get_multiplicity()),
     }
-
-
-# --- potential --------------------------------------------------------------------------------
-
-
-def make_xml(molecule, path, ostream=None):
-    """Write a GAFF starting point: harmonic bonds and angles, torsions, Lennard-Jones.
-
-    Equilibrium values come from GAFF, not from the input geometry (``eq_param=False``).
-    Partial charges are zero because no RESP fit is done.
-    """
-    ostream = ostream or OutputStream(sys.stdout)
-    generator = vlx.MMForceFieldGenerator()
-    generator.ostream.mute()
-    generator.eq_param = False
-    generator.create_topology(molecule, resp=False)
-    for terms in (generator.bonds, generator.angles, generator.dihedrals, generator.impropers):
-        for atoms, term in terms.items():
-            if "guessed" in str(term["comment"]).lower():
-                ostream.print_warning(f"no GAFF parameters for atoms {atoms}, VeloxChem guessed them")
-    ostream.flush()
-    with tempfile.TemporaryDirectory() as directory:
-        generator.write_openmm_files(str(Path(directory) / "molecule"), "MOL")
-        text = (Path(directory) / "molecule.xml").read_text(encoding="utf-8")
-    Path(path).write_text(text, encoding="utf-8")
-
-
-def read_xml(path):
-    """Return the XML text. Embedded Python and references to other files are refused."""
-    text = Path(path).read_text(encoding="utf-8")
-    for tag in ("Script", "InitializationScript", "Include"):
-        if ET.fromstring(text).find(f".//{tag}") is not None:
-            raise ValueError(f"{path}: <{tag}> is not allowed")
-    return text
-
-
-# --- energies and forces ----------------------------------------------------------------------
-
-
-def xtb_potential(info, positions):
-    """GFN2-xTB energy and forces; raises if the SCF fails."""
-    # VeloxChem's XtbDriver ignores charge and multiplicity, so xtb is called directly.
-    calculator = XTBCalculator(
-        get_method("GFN2-xTB"),
-        np.array([app.Element.getBySymbol(e).atomic_number for e in info["elements"]]),
-        np.asarray(positions) / BOHR,
-        charge=info["charge"],
-        uhf=info["multiplicity"] - 1,
-    )
-    calculator.set_verbosity(VERBOSITY_MUTED)
-    result = calculator.singlepoint()
-    return result.get_energy() * HARTREE, -result.get_gradient() * HARTREE / BOHR
-
-
-def openmm_potential(info, xml_text, platform_name="Reference"):
-    """Return a function ``positions -> (energy, forces)`` for the potential in the XML."""
-    topology = app.Topology()
-    residue = topology.addResidue("MOL", topology.addChain())
-    atoms = [
-        topology.addAtom(f"{e}{i}", app.Element.getBySymbol(e), residue)
-        for i, e in enumerate(info["elements"])
-    ]
-    for i, j in info["bonds"]:
-        topology.addBond(atoms[i], atoms[j])
-    system = app.ForceField(io.StringIO(xml_text)).createSystem(
-        topology, nonbondedMethod=app.NoCutoff, rigidWater=False, removeCMMotion=False
-    )
-    context = openmm.Context(
-        system,
-        openmm.VerletIntegrator(0.001),
-        openmm.Platform.getPlatformByName(platform_name),
-    )
-
-    def evaluate(positions):
-        context.setPositions(np.asarray(positions) / 10)  # nm
-        state = context.getState(getEnergy=True, getForces=True)
-        forces = np.array(state.getForces()._value) * KJ_MOL / 10
-        return state.getPotentialEnergy()._value * KJ_MOL, forces
-
-    return evaluate
-
-
-def checked(potential, atoms):
-    """Wrap a potential so that unusable output raises instead of being judged."""
-
-    def evaluate(positions):
-        energy, forces = potential(positions.copy())
-        energy, forces = float(energy), np.array(forces, dtype=float)
-        if forces.shape != (atoms, 3):
-            raise ValueError(f"forces have shape {forces.shape}, expected ({atoms}, 3)")
-        if not (np.isfinite(energy) and np.isfinite(forces).all()):
-            raise ValueError("the potential gives NaN or infinite values")
-        return energy, forces
-
-    return evaluate
 
 
 # --- check 1: force = -gradient of the energy ---------------------------------------------------
@@ -357,7 +251,7 @@ class ForceFieldValidator:
         A case is a dictionary with
 
         - ``molecule``: xyz file or VeloxChem molecule
-        - ``potential``: XML file, ``"xtb"``, or function ``f(info, positions)``
+        - ``potential``: JSON or XML file, ``"xtb"``, or function ``f(info, positions)``
         - ``scans`` (optional): name -> (atoms, values), compared with xTB
         - ``name`` (optional): label for the output
 
@@ -399,27 +293,14 @@ class ForceFieldValidator:
             for name, (atoms, values) in case.get("scans", {}).items()
         }
 
-        source, code = case["potential"], ""
-        if source == "xtb":
-            if scans:
-                raise ValueError("a scan compares with xTB, so it cannot judge xTB itself")
-            form, potential = "GFN2-xTB", lambda x: xtb_potential(info, x)
-        elif callable(source):
-            # The name identifies the potential; the code may change between versions.
-            form = f"python:{getattr(source, '__name__', type(source).__name__)}"
-            potential = lambda x: source(info, x)
-            try:
-                code = inspect.getsource(source)
-            except (OSError, TypeError):
-                self.ostream.print_warning(f"source code of {form} is not available")
-        else:
-            form = read_xml(source)
-            potential = openmm_potential(info, form, self.platform)
-        potential = checked(potential, len(positions))
+        if case["potential"] == "xtb" and scans:
+            raise ValueError("a scan compares with xTB, so it cannot judge xTB itself")
+        loaded = load_potential(case["potential"], info, self.platform, self.ostream)
+        potential = loaded["evaluate"]
 
         data = {
             "molecule": info,
-            "potential": form,
+            "potential": loaded["form"],
             "scans": {name: {"atoms": a, "values": v} for name, (a, v) in scans.items()},
             "xtb_method": "GFN2-xTB",
             "step": self.step,
@@ -434,7 +315,10 @@ class ForceFieldValidator:
         geometries = [positions]
         for atoms, values in scans.values():
             geometries += scan_geometries(info, atoms, [values[0], values[-1]])
-        checks = {"gradient": check_gradient(potential, geometries, self.force_limit, self.step)}
+        checks = {}
+        if loaded["form_check"]:
+            checks["form"] = loaded["form_check"]
+        checks["gradient"] = check_gradient(potential, geometries, self.force_limit, self.step)
         for name, (atoms, values) in scans.items():
             limit = self.bond_limit if len(atoms) == 2 else self.angle_limit
             checks[f"scan {name}"] = check_scan(info, potential, atoms, values, limit)
@@ -444,7 +328,7 @@ class ForceFieldValidator:
             "hash": make_hash(data),
             "status": next(s for s in ("FAIL", "INCONCLUSIVE", "PASS") if s in found),
             "input": data,
-            "potential_code": code,
+            "potential_code": loaded["code"],
             "energy": energy,
             "forces": forces.tolist(),
             "xtb_energy": xtb_potential(info, positions)[0],
@@ -469,7 +353,10 @@ class ForceFieldValidator:
         out = self.ostream
         out.print_info(f"id: {record['id']}")
         for name, check in record["checks"].items():
-            if name == "gradient":
+            hint = ""
+            if name == "form":
+                text = "; ".join(check["failed"]) or f"{check['rules']} rules hold"
+            elif name == "gradient":
                 text = (
                     f"force error {check['max_deviation']:.1e} eV/Å on atom {check['atom']}, "
                     f"limit {check['limit']:g}"

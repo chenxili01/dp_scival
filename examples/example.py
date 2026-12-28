@@ -30,6 +30,12 @@ cases = [
         "scans": methanol_scans,
     },
     {
+        "name": "methanol, Morse C-O bond from JSON",
+        "molecule": here / "methanol.xyz",
+        "potential": here / "methanol_morse.json",
+        "scans": methanol_scans,
+    },
+    {
         "name": "acetate, GAFF",
         "molecule": here / "acetate.xyz",
         "potential": here / "acetate_gaff.xml",
