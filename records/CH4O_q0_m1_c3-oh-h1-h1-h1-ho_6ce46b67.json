@@ -1,0 +1,270 @@
+{
+  "id": "CH4O_q0_m1_c3-oh-h1-h1-h1-ho_6ce46b67",
+  "input": {
+    "molecule": {
+      "elements": [
+        "C",
+        "O",
+        "H",
+        "H",
+        "H",
+        "H"
+      ],
+      "positions": [
+        [
+          -0.961462,
+          0.425178,
+          1.18781
+        ],
+        [
+          -1.257336,
+          1.790244,
+          1.256622
+        ],
+        [
+          -1.133825,
+          -0.054938,
+          2.17554
+        ],
+        [
+          -1.624074,
+          -0.053477,
+          0.437715
+        ],
+        [
+          0.095718,
+          0.276991,
+          0.877584
+        ],
+        [
+          -0.641912,
+          2.169417,
+          1.93658
+        ]
+      ],
+      "bonds": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          1,
+          5
+        ]
+      ],
+      "atom_types": [
+        "c3",
+        "oh",
+        "h1",
+        "h1",
+        "h1",
+        "ho"
+      ],
+      "charge": 0,
+      "multiplicity": 1
+    },
+    "potential_xml": "<?xml version=\"1.0\" ?>\n<ForceField>\n    <AtomTypes>\n        <Type name=\"C_MOL\" class=\"1_MOL\" element=\"C\" mass=\"12.0\"/>\n        <Type name=\"O_MOL\" class=\"2_MOL\" element=\"O\" mass=\"15.994915\"/>\n        <Type name=\"H1_MOL\" class=\"3_MOL\" element=\"H\" mass=\"1.007825\"/>\n        <Type name=\"H2_MOL\" class=\"4_MOL\" element=\"H\" mass=\"1.007825\"/>\n        <Type name=\"H3_MOL\" class=\"5_MOL\" element=\"H\" mass=\"1.007825\"/>\n        <Type name=\"H4_MOL\" class=\"6_MOL\" element=\"H\" mass=\"1.007825\"/>\n    </AtomTypes>\n    <Residues>\n        <Residue name=\"MOL\">\n            <Atom name=\"C\" type=\"C_MOL\" charge=\"0.0\"/>\n            <Atom name=\"O\" type=\"O_MOL\" charge=\"0.0\"/>\n            <Atom name=\"H1\" type=\"H1_MOL\" charge=\"0.0\"/>\n            <Atom name=\"H2\" type=\"H2_MOL\" charge=\"0.0\"/>\n            <Atom name=\"H3\" type=\"H3_MOL\" charge=\"0.0\"/>\n            <Atom name=\"H4\" type=\"H4_MOL\" charge=\"0.0\"/>\n            <Bond atomName1=\"C\" atomName2=\"O\"/>\n            <Bond atomName1=\"C\" atomName2=\"H1\"/>\n            <Bond atomName1=\"C\" atomName2=\"H2\"/>\n            <Bond atomName1=\"C\" atomName2=\"H3\"/>\n            <Bond atomName1=\"O\" atomName2=\"H4\"/>\n        </Residue>\n    </Residues>\n    <HarmonicBondForce>\n        <Bond class1=\"1_MOL\" class2=\"2_MOL\" length=\"0.1423\" k=\"245517.11999999994\"/>\n        <Bond class1=\"1_MOL\" class2=\"3_MOL\" length=\"0.1097\" k=\"314553.11999999994\"/>\n        <Bond class1=\"1_MOL\" class2=\"4_MOL\" length=\"0.1097\" k=\"314553.11999999994\"/>\n        <Bond class1=\"1_MOL\" class2=\"5_MOL\" length=\"0.1097\" k=\"314553.11999999994\"/>\n        <Bond class1=\"2_MOL\" class2=\"6_MOL\" length=\"0.0973\" k=\"471536.79999999993\"/>\n    </HarmonicBondForce>\n    <HarmonicAngleForce>\n        <Angle class1=\"1_MOL\" class2=\"2_MOL\" class3=\"6_MOL\" angle=\"1.872040155689118\" k=\"410.03200000000004\"/>\n        <Angle class1=\"2_MOL\" class2=\"1_MOL\" class3=\"3_MOL\" angle=\"1.924400033248948\" k=\"523.0\"/>\n        <Angle class1=\"2_MOL\" class2=\"1_MOL\" class3=\"4_MOL\" angle=\"1.924400033248948\" k=\"523.0\"/>\n        <Angle class1=\"2_MOL\" class2=\"1_MOL\" class3=\"5_MOL\" angle=\"1.924400033248948\" k=\"523.0\"/>\n        <Angle class1=\"3_MOL\" class2=\"1_MOL\" class3=\"4_MOL\" angle=\"1.8929841067130497\" k=\"324.6784\"/>\n        <Angle class1=\"3_MOL\" class2=\"1_MOL\" class3=\"5_MOL\" angle=\"1.8929841067130497\" k=\"324.6784\"/>\n        <Angle class1=\"4_MOL\" class2=\"1_MOL\" class3=\"5_MOL\" angle=\"1.8929841067130497\" k=\"324.6784\"/>\n    </HarmonicAngleForce>\n    <PeriodicTorsionForce>\n        <Proper class1=\"3_MOL\" class2=\"1_MOL\" class3=\"2_MOL\" class4=\"6_MOL\" periodicity1=\"3\" phase1=\"0.0\" k1=\"0.47279200000000005\"/>\n        <Proper class1=\"4_MOL\" class2=\"1_MOL\" class3=\"2_MOL\" class4=\"6_MOL\" periodicity1=\"3\" phase1=\"0.0\" k1=\"0.47279200000000005\"/>\n        <Proper class1=\"5_MOL\" class2=\"1_MOL\" class3=\"2_MOL\" class4=\"6_MOL\" periodicity1=\"3\" phase1=\"0.0\" k1=\"0.47279200000000005\"/>\n    </PeriodicTorsionForce>\n    <NonbondedForce coulomb14scale=\"0.8333333333333334\" lj14scale=\"0.5\">\n        <Atom type=\"C_MOL\" charge=\"0.0\" sigma=\"0.3397709531243626\" epsilon=\"0.4510352\"/>\n        <Atom type=\"O_MOL\" charge=\"0.0\" sigma=\"0.3242871334030835\" epsilon=\"0.389112\"/>\n        <Atom type=\"H1_MOL\" charge=\"0.0\" sigma=\"0.24219972551363267\" epsilon=\"0.0870272\"/>\n        <Atom type=\"H2_MOL\" charge=\"0.0\" sigma=\"0.24219972551363267\" epsilon=\"0.0870272\"/>\n        <Atom type=\"H3_MOL\" charge=\"0.0\" sigma=\"0.24219972551363267\" epsilon=\"0.0870272\"/>\n        <Atom type=\"H4_MOL\" charge=\"0.0\" sigma=\"0.053792464601313685\" epsilon=\"0.019664800000000003\"/>\n    </NonbondedForce>\n</ForceField>\n",
+    "scans": {
+      "C-O": {
+        "atoms": [
+          0,
+          1
+        ],
+        "values": [
+          1.3,
+          1.325,
+          1.35,
+          1.375,
+          1.4000000000000001,
+          1.425,
+          1.4500000000000002,
+          1.475,
+          1.5,
+          1.5250000000000001,
+          1.55
+        ]
+      },
+      "C-O-H": {
+        "atoms": [
+          0,
+          1,
+          5
+        ],
+        "values": [
+          95.0,
+          97.5,
+          100.0,
+          102.5,
+          105.0,
+          107.5,
+          110.0,
+          112.5,
+          115.0,
+          117.5,
+          120.0
+        ]
+      }
+    },
+    "xtb_method": "GFN2-xTB",
+    "finite_difference_step": 0.001,
+    "limits": {
+      "force": 0.001,
+      "bond": 0.02,
+      "angle": 3.0
+    }
+  },
+  "output": {
+    "xtb_energy": -223.7950410882385,
+    "openmm_energy": 0.029288597668206743,
+    "openmm_forces": [
+      [
+        0.064058628590597,
+        -0.8881474350033093,
+        -0.1664174016847457
+      ],
+      [
+        0.5907975623107108,
+        0.902095606062631,
+        0.7903582738554842
+      ],
+      [
+        0.1300062290879634,
+        0.17122735503025638,
+        -0.4327860094302456
+      ],
+      [
+        0.28977949363844085,
+        0.0764296365586562,
+        0.2940531753572642
+      ],
+      [
+        -0.4488642744000728,
+        0.014945565594642538,
+        0.17831469826182245
+      ],
+      [
+        -0.6257776392276391,
+        -0.27655072824287663,
+        -0.6635227363595796
+      ]
+    ],
+    "gradient_check": {
+      "status": "PASS",
+      "max_deviation": 1.83114533364639e-05,
+      "atom": 1,
+      "numerical_uncertainty": 1.3733590384347594e-05,
+      "max_force": 3.473827696471672,
+      "limit": 0.001,
+      "geometries": 5
+    },
+    "scan_checks": {
+      "C-O": {
+        "status": "PASS",
+        "minimum": {
+          "openmm": 1.4229897691840705,
+          "xtb": 1.4078907407058117
+        },
+        "difference": 0.015099028478258836,
+        "limit": 0.02,
+        "relative_energy_rmse": 0.0392496447987758,
+        "relative_energy": {
+          "openmm": [
+            0.1923986056231376,
+            0.1221121334223949,
+            0.06772901808032078,
+            0.029249278301654177,
+            0.006672932776825735,
+            0.0,
+            0.009230498127448191,
+            0.03436444486921456,
+            0.0754018574081569,
+            0.13234275234140136,
+            0.20518714564009977
+          ],
+          "xtb": [
+            0.2437100254999507,
+            0.1364962215788239,
+            0.06279217721407804,
+            0.018489707389989007,
+            0.0,
+            0.004179537019382451,
+            0.028267271292605756,
+            0.06983141029641615,
+            0.12672431568995535,
+            0.19704414973543294,
+            0.2791020273608922
+          ]
+        }
+      },
+      "C-O-H": {
+        "status": "PASS",
+        "minimum": {
+          "openmm": 107.25691965031632,
+          "xtb": 108.76742511474824
+        },
+        "difference": -1.5105054644319154,
+        "limit": 3.0,
+        "relative_energy_rmse": 0.020774090198551462,
+        "relative_energy": {
+          "openmm": [
+            0.09718648229275467,
+            0.06157043093863882,
+            0.03404362907783696,
+            0.014606205750369576,
+            0.0032582886057890975,
+            0.0,
+            0.004831454713763568,
+            0.017752758781064297,
+            0.03876400906085877,
+            0.0678652932925704,
+            0.10505669045345234
+          ],
+          "xtb": [
+            0.1420906119338099,
+            0.09381028940435954,
+            0.05574728637864723,
+            0.0276291749911195,
+            0.009167291979963466,
+            6.084041584131228e-05,
+            0.0,
+            0.00866799963105791,
+            0.025742154063692624,
+            0.05089389926061472,
+            0.08378787502536511
+          ]
+        }
+      }
+    }
+  },
+  "units": {
+    "length": "Å",
+    "energy": "eV",
+    "force": "eV/Å",
+    "angle": "degree"
+  },
+  "numerical_precision": {
+    "float": "64 bit",
+    "openmm_platform": "Reference (double precision)",
+    "xtb_accuracy": 1.0
+  },
+  "versions": {
+    "python": "3.10.20",
+    "numpy": "2.2.6",
+    "openmm": "8.4",
+    "veloxchem": "1.0rc4",
+    "xtb-python": "20.2",
+    "system": "Darwin arm64"
+  }
+}
