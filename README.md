@@ -1,65 +1,109 @@
 # Force field validator
 
-Checks an OpenMM potential for one molecule in two ways:
+Validates the energy and forces that a potential gives for a molecule.
 
-1. **Gradient:** is the force the negative slope of the potential's own energy?
-2. **Scan:** along a bond or angle, is the energy minimum where xTB (GFN2) puts it?
+| Question | How |
+|---|---|
+| Does another environment give the same numbers? | `compare.py`: records with the same id |
+| Is the potential scientifically sound? | `ForceFieldValidator`: gradient check and scan against xTB |
+| Did an update change the results? | `compare.py` against a baseline h5 file |
 
-Everything is in `validator.py`. It needs VeloxChem, OpenMM, xtb-python and NumPy.
+A potential is an OpenMM XML file (any formula OpenMM accepts), `"xtb"`, or a Python function.
+
+## Install and run
 
 ```bash
-python example.py            # methanol, harmonic and Morse C-O bond
-python -m unittest           # tests
+conda env create -f environment.yml
+conda activate ffvalidator
+
+python examples/example.py                    # OpenMM and xTB, methanol and acetate
+jupyter notebook examples/validation.ipynb    # all functions, with injected errors
+python -m unittest discover tests
 ```
 
 ## Use
 
 ```python
 import numpy as np
-import veloxchem as vlx
-from validator import make_xml, save_record, validate
+from validator import ForceFieldValidator, write_h5, read_h5
 
-molecule = vlx.Molecule.read_xyz_file("methanol.xyz")
-make_xml(molecule, "my_potential.xml")      # GAFF starting point, edit as you like
-
-record = validate(molecule, "my_potential.xml", scans={
-    "C-O":   ((0, 1),    np.linspace(1.30, 1.55, 11)),   # Å
-    "C-O-H": ((0, 1, 5), np.linspace(95, 120, 11)),      # degrees
-})
-save_record(record)                         # records/<id>.json
+validator = ForceFieldValidator()
+records = validator.compute([                       # one case or a list, run one by one
+    {
+        "molecule": "examples/methanol.xyz",
+        "potential": "examples/methanol_gaff.xml",
+        "scans": {
+            "C-O": ((0, 1), np.linspace(1.30, 1.55, 11)),      # bond, Å
+            "C-O-H": ((0, 1, 5), np.linspace(95, 120, 11)),    # angle, degrees
+        },
+    },
+    {"molecule": "examples/acetate.xyz", "potential": "xtb"},
+])
+write_h5("results.h5", records)
+read_h5("results.h5")                               # {id: record}
 ```
 
-## Your own potential
+The comment line of an xyz file sets the charge and spin: `charge=-1 multiplicity=1`.
+Limits are attributes: `force_limit`, `bond_limit`, `angle_limit`, `step`.
+Info, warnings and errors are printed in VeloxChem style; `validator.ostream.mute()` turns it off.
 
-The XML is the potential, so any OpenMM form works without changing the code.
-`methanol_morse.xml` replaces the harmonic C-O bond by a formula:
+| Status | Meaning |
+|---|---|
+| PASS | all checks within their limits |
+| FAIL | a check ran and exceeded its limit |
+| INCONCLUSIVE | the energy is not smooth enough, or the scan contains no minimum |
+| ERROR | the case could not be run; the next case continues |
 
-```xml
-<CustomBondForce energy="D*(1-exp(-a*(r-r0)))^2">
+## Compare with a baseline or another machine
+
+```bash
+python compare.py baseline.h5 new.h5 --energy-limit 1e-4 --force-limit 1e-3
 ```
 
-XML values are in OpenMM units (nm, kJ/mol, radians). Remove the old term when you replace it,
-otherwise both act. Files with embedded Python or `<Include>` are refused.
+It reports the energy difference and the atom with the largest force difference, and exits with 1
+unless everything passes. In Python, `assert_same(old, new)` raises `AssertionError`.
 
-## Results
+The id, for example `CH4O_q0_m1_c3-oh-h1-h1-h1-ho_97e13816`, is formula, charge, multiplicity, atom
+types and the start of a hash of the complete input: molecule, potential, scans and limits.
+Different hashes mean different inputs, which are not compared. Platform and software versions are
+stored but not hashed. For a Python potential only its *name* is hashed and its code is stored
+beside it, so a new version of the function is compared with its old baseline. An edited XML is a
+new input with a new id. `write_h5` does not replace a stored id unless `overwrite=True`.
 
-| Status | Gradient | Scan |
-|---|---|---|
-| PASS | force error at most 0.001 eV/Å | minima differ by at most 0.02 Å or 3° |
-| FAIL | larger | larger |
-| INCONCLUSIVE | numerical slope is unreliable, e.g. the energy jumps | minimum at the end of the scan |
+## The checks and when they apply
 
-The record holds the molecule (elements, positions, bonds, atom types), the full XML, the scan
-settings, all results, numerical precision and software versions. Its id looks like
-`CH4O_q0_m1_c3-oh-h1-h1-h1-ho_6ce46b67`: formula, charge, multiplicity, atom types, and a hash of
-the complete input. The same input gives the same id.
+**Gradient.** The force must equal the negative slope of the energy, from central differences. This
+holds for smooth potentials without friction or other non-conservative forces. OpenMM derives
+forces from the formula itself, so the check matters most for Python potentials.
 
-## Limits
+**Scan.** A bond or angle is varied and the position of the energy minimum is compared with GFN2-xTB.
+This makes sense for potentials meant to describe molecular structure, for molecules that xTB
+describes well. The rest of the molecule stays rigid; bonds in rings cannot be scanned. The RMSE
+between the curves is stored but not judged.
 
-- OpenMM derives forces from the formula itself, so the gradient check rarely fails for an XML
-  potential. The scan tells more about its quality.
-- Scans are rigid: the rest of the molecule is not relaxed. Bonds in rings cannot be scanned.
-- Only the position of the minimum is judged. The RMSE between the curves is reported only.
-- `make_xml` sets partial charges to zero, so do not use it for interactions between molecules.
-- OpenMM matches atoms by element and bonds, not by name. Give equivalent atoms, such as the
-  three methyl hydrogens, equal parameters.
+Agreement with a baseline shows that nothing changed, not that the result is right.
+
+## Add another potential or program
+
+Write one function. All checks, records and comparisons then work without changes:
+
+```python
+def my_program(info, positions):      # info: elements, bonds, atom_types, charge, multiplicity
+    ...                               # positions in Å
+    return energy, forces             # eV, eV/Å, shape (N, 3); force, not gradient
+
+validator.compute({"molecule": "examples/methanol.xyz", "potential": my_program})
+```
+
+For a formula, edit an XML instead. `make_xml(read_molecule("my.xyz"), "my.xml")` writes a GAFF
+starting point; `examples/methanol_morse.xml` replaces its harmonic C-O bond by a Morse term. Remove
+the old term when you add a new one, otherwise both act. XML units are nm, kJ/mol and radians.
+
+## Limitations
+
+- `make_xml` sets partial charges to zero: suitable for structure, not for interactions between
+  molecules. It warns about parameters that GAFF lacks and VeloxChem guesses.
+- OpenMM matches atoms by element and bonds, so equivalent atoms need equal XML parameters.
+- XML files with embedded Python or `<Include>` are refused. Python potentials are ordinary code: run
+  only functions you trust.
+- Tested on macOS arm64 only, with VeloxChem 1.0.0 / OpenMM 8.6.1 and 1.0rc4 / 8.4.

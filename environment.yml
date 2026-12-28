@@ -1,0 +1,15 @@
+name: ffvalidator
+channels:
+  - veloxchem
+  - conda-forge
+dependencies:
+  - python=3.12
+  - veloxchem=1.0.0
+  - openmm=8.6
+  - xtb-python=22.1
+  - numpy
+  - h5py
+  - jupyter
+  - pip
+  - pip:
+      - -e .
