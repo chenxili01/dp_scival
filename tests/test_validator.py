@@ -12,7 +12,7 @@ import numpy as np
 
 import potentials as p
 import validator as v
-from compare import assert_same, compare_files
+from compare import assert_same, compare_records, read_h5, write_h5
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 METHANOL = v.read_molecule(EXAMPLES / "methanol.xyz")
@@ -52,7 +52,7 @@ def compute(cases, **settings):
 
 
 def quiet():
-    return v.OutputStream(None)
+    return p.OutputStream(None)
 
 
 class Energies(unittest.TestCase):
@@ -282,23 +282,23 @@ class Files(unittest.TestCase):
     def test_h5_round_trip_and_no_overwriting(self):
         record, _ = compute(CASE)
         path = self.directory / "r.h5"
-        v.write_h5(path, record)
-        self.assertEqual(v.read_h5(path, record["id"]), record)
-        self.assertEqual(v.read_h5(path), {record["id"]: record})
+        write_h5(path, record)
+        self.assertEqual(read_h5(path, record["id"]), record)
+        self.assertEqual(read_h5(path), {record["id"]: record})
         with self.assertRaises(FileExistsError):
-            v.write_h5(path, {**record, "energy": 0.0})
-        self.assertEqual(v.read_h5(path, record["id"])["energy"], record["energy"])
-        v.write_h5(path, {**record, "energy": 0.0}, overwrite=True)
-        self.assertEqual(v.read_h5(path, record["id"])["energy"], 0.0)
+            write_h5(path, {**record, "energy": 0.0})
+        self.assertEqual(read_h5(path, record["id"])["energy"], record["energy"])
+        write_h5(path, {**record, "energy": 0.0}, overwrite=True)
+        self.assertEqual(read_h5(path, record["id"])["energy"], 0.0)
         with self.assertRaises(KeyError):
-            v.read_h5(path, "unknown")
+            read_h5(path, "unknown")
         with self.assertRaises(ValueError):
-            v.write_h5(path, {"status": "ERROR"})
+            write_h5(path, {"status": "ERROR"})
 
     def test_empty_values_survive_h5(self):
         record = {"id": "a", "none": None, "text": "", "empty": [], "flag": True}
-        v.write_h5(self.directory / "r.h5", record)
-        self.assertEqual(v.read_h5(self.directory / "r.h5", "a"), record)
+        write_h5(self.directory / "r.h5", record)
+        self.assertEqual(read_h5(self.directory / "r.h5", "a"), record)
 
 
 class Validator(unittest.TestCase):
@@ -309,6 +309,46 @@ class Validator(unittest.TestCase):
         self.assertRegex(first["id"], r"^CH4O_q0_m1_c3-oh-h1-h1-h1-ho_[0-9a-f]{8}$")
         self.assertEqual(first["hash"], again["hash"])
         self.assertNotEqual(first["hash"], morse["hash"])
+
+    def test_minimal_use(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.h5"
+            validator = v.ForceFieldValidator(quiet())
+            args = (
+                EXAMPLES / "methanol.xyz",
+                EXAMPLES / "methanol_morse.json",
+                [(0, 1), (0, 1, 5)],
+            )
+            record = validator.validate(*args)
+            self.assertEqual(record["status"], "PASS")
+            self.assertEqual(
+                list(record["checks"]), ["form", "gradient", "scan C0-O1", "scan C0-O1-H5"]
+            )
+            validator.save(path)
+            self.assertEqual(validator.load(path), {record["id"]: record})
+            validator.validate(*args)
+            self.assertEqual(len(validator.records), 1)
+            self.assertEqual(validator.compare(path)[record["id"]][0], "PASS")
+            # Unknown ids and failed cases must not disappear silently.
+            other = validator.validate(METHANOL, "xtb")
+            validator.validate("missing.xyz", "xtb")
+            self.assertEqual(validator.compare(path)[other["id"]][0], "ERROR")
+            validator.make_xml(METHANOL, Path(directory) / "m.xml")
+            self.assertEqual(
+                validator.validate(METHANOL, Path(directory) / "m.xml")["status"], "PASS"
+            )
+
+    def test_each_failed_case_is_kept(self):
+        validator = v.ForceFieldValidator(quiet())
+        for name in ("a.xyz", "b.xyz", "b.xyz"):
+            validator.validate(name, "xtb")
+        self.assertEqual([r["name"] for r in validator.records], ["a.xyz, xtb", "b.xyz, xtb"])
+
+    def test_default_scan_range(self):
+        np.testing.assert_allclose(v.default_scan(INFO, (0, 1))[[0, 5, 10]], [1.25, 1.40, 1.55])
+        np.testing.assert_allclose(v.default_scan(INFO, (0, 1, 5))[[0, 5, 10]], [91, 106, 121])
+        record, _ = compute({**CASE, "scans": [(0, 1, 5, 2)]})
+        self.assertEqual(record["status"], "ERROR")
 
     def test_batch_continues_after_errors(self):
         def crash(info, positions):
@@ -388,7 +428,9 @@ class Compare(unittest.TestCase):
             assert_same(self.record, self.changed(atom=1, force=0.01))
         two = self.changed(atom=1, force=0.01)
         two["forces"][5][0] -= 0.02
-        with self.assertRaisesRegex(AssertionError, r"2 atoms .*: 5 \(H\) 2.0e-02, 1 \(O\) 1.0e-02"):
+        with self.assertRaisesRegex(
+            AssertionError, r"2 atoms .*: 5 \(H\) 2.0e-02, 1 \(O\) 1.0e-02"
+        ):
             assert_same(self.record, two)
 
     def test_different_input_is_not_comparable(self):
@@ -400,14 +442,14 @@ class Compare(unittest.TestCase):
         other, _ = compute({"molecule": ACETATE, "potential": "xtb"})
         with tempfile.TemporaryDirectory() as directory:
             old, new = Path(directory) / "old.h5", Path(directory) / "new.h5"
-            v.write_h5(old, [self.record, other])
-            v.write_h5(new, self.changed(energy=1))
-            outcome = compare_files(old, new, ostream=quiet())
+            write_h5(old, [self.record, other])
+            write_h5(new, self.changed(energy=1))
+            outcome = compare_records(read_h5(old), read_h5(new), ostream=quiet())
         self.assertEqual(outcome[self.record["id"]][0], "FAIL")
         self.assertEqual(outcome[other["id"]][0], "ERROR")
 
     def test_stored_baseline_is_reproduced(self):
-        baseline = v.read_h5(EXAMPLES / "baseline.h5", self.record["id"])
+        baseline = read_h5(EXAMPLES / "baseline.h5", self.record["id"])
         assert_same(baseline, self.record)
 
     def test_changed_python_potential_keeps_its_id(self):

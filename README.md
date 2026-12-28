@@ -2,19 +2,16 @@
 
 Validates the energy and forces that a potential gives for a molecule.
 
-| Question | How |
-|---|---|
-| Does another environment give the same numbers? | `compare.py`: records with the same id |
-| Is the potential scientifically sound? | `ForceFieldValidator`: gradient check and scan against xTB |
-| Did an update change the results? | `compare.py` against a baseline h5 file |
+```python
+from validator import ForceFieldValidator
+
+validator = ForceFieldValidator()
+validator.validate("methanol.xyz", "methanol_morse.json", scans=[(0, 1)])   # scan bond 0-1
+validator.save("baseline.h5")
+validator.compare("baseline.h5")      # later, or on another machine
+```
 
 A potential is a JSON file with OpenMM formulas, an OpenMM XML file, `"xtb"`, or a Python function.
-
-| Module | Content |
-|---|---|
-| `potentials.py` | reads or runs a potential, checks its form |
-| `validator.py` | gradient and scan checks, batch class, ids, h5 files |
-| `compare.py` | compares stored records |
 
 ## Install and run
 
@@ -22,36 +19,35 @@ A potential is a JSON file with OpenMM formulas, an OpenMM XML file, `"xtb"`, or
 conda env create -f environment.yml
 conda activate ffvalidator
 
-python examples/example.py                    # OpenMM and xTB, methanol and acetate
-jupyter notebook examples/validation.ipynb    # all functions, with injected errors
+python examples/example.py                    # minimal use
+jupyter notebook examples/validation.ipynb    # all functions, with errors put in on purpose
 python -m unittest discover tests
 ```
 
-## Use
+## The class
+
+| Method | Does | Module behind it |
+|---|---|---|
+| `validate(molecule, potential, scans, name)` | runs one case and returns its record | `validator.py`, `potentials.py` |
+| `compute(cases)` | runs a list of cases one by one | `validator.py` |
+| `save(path)`, `load(path)` | writes all records to an h5 file, reads a file | `compare.py` |
+| `compare(path)` | compares all records with an h5 file | `compare.py` |
+| `make_xml(molecule, path)` | writes a GAFF starting point | `potentials.py` |
 
 ```python
-import numpy as np
-from validator import ForceFieldValidator, write_h5, read_h5
-
-validator = ForceFieldValidator()
-records = validator.compute([                       # one case or a list, run one by one
-    {
-        "molecule": "examples/methanol.xyz",
-        "potential": "examples/methanol_gaff.xml",
-        "scans": {
-            "C-O": ((0, 1), np.linspace(1.30, 1.55, 11)),      # bond, Å
-            "C-O-H": ((0, 1, 5), np.linspace(95, 120, 11)),    # angle, degrees
-        },
-    },
-    {"molecule": "examples/acetate.xyz", "potential": "xtb"},
+validator.compute([
+    {"molecule": "methanol.xyz", "potential": "xtb"},
+    {"molecule": "acetate.xyz", "potential": "acetate_gaff.xml", "scans": [(0, 1)]},
 ])
-write_h5("results.h5", records)
-read_h5("results.h5")                               # {id: record}
 ```
 
-The comment line of an xyz file sets the charge and spin: `charge=-1 multiplicity=1`.
-Limits are attributes: `force_limit`, `bond_limit`, `angle_limit`, `step`.
-Info, warnings and errors are printed in VeloxChem style; `validator.ostream.mute()` turns it off.
+**Scans** name two atoms for a bond or three for an angle, numbered from 0. The range is 0.15 Å or 15° to
+each side of the input geometry. For another range use `scans={"C-O": ((0, 1), values)}`.
+
+**Molecules** are xyz files whose comment line holds `charge=-1 multiplicity=1`, or VeloxChem molecules.
+
+**Settings** are attributes: `force_limit`, `bond_limit`, `angle_limit`, `step`, `platform`. Output is in
+VeloxChem style; `validator.ostream.mute()` turns it off.
 
 | Status | Meaning |
 |---|---|
@@ -62,19 +58,23 @@ Info, warnings and errors are printed in VeloxChem style; `validator.ostream.mut
 
 ## Compare with a baseline or another machine
 
+`validator.compare(path)` compares the records of this session. Two files are compared with
+
 ```bash
 python compare.py baseline.h5 new.h5 --energy-limit 1e-4 --force-limit 1e-3
 ```
 
 It reports the energy difference and the atom with the largest force difference, lists every atom over
-the force limit, and exits with 1 unless everything passes. In Python, `assert_same(old, new)` raises `AssertionError`.
+the force limit, and exits with 1 unless everything passes. In Python, `assert_same(old, new)` raises
+`AssertionError`.
 
-The id, for example `CH4O_q0_m1_c3-oh-h1-h1-h1-ho_97e13816`, is formula, charge, multiplicity, atom
+The id, for example `CH4O_q0_m1_c3-oh-h1-h1-h1-ho_d94f6bf5`, is formula, charge, multiplicity, atom
 types and the start of a hash of the complete input: molecule, potential, scans and limits.
 Different hashes mean different inputs, which are not compared. Platform and software versions are
 stored but not hashed. For a Python potential only its *name* is hashed and its code is stored
 beside it, so a new version of the function is compared with its old baseline. An edited XML or
-JSON is a new input with a new id. `write_h5` does not replace a stored id unless `overwrite=True`.
+JSON is a new input with a new id. `save` does not replace a stored id
+unless `overwrite=True`.
 
 ## The checks and when they apply
 
@@ -100,7 +100,7 @@ def my_program(info, positions):      # info: elements, bonds, atom_types, charg
     ...                               # positions in Å
     return energy, forces             # eV, eV/Å, shape (N, 3); force, not gradient
 
-validator.compute({"molecule": "examples/methanol.xyz", "potential": my_program})
+validator.validate("methanol.xyz", my_program)
 ```
 
 ## Write a potential form in JSON
@@ -136,9 +136,8 @@ XML files of the same name.
 
 ## Use an OpenMM XML
 
-`make_xml(read_molecule("my.xyz"), "my.xml")` writes a GAFF starting point (`make_xml` is in
-`potentials.py`, `read_molecule` in `validator.py`). Edit it as you like, but remove the old term when
-you add a new one, otherwise both act.
+`validator.make_xml("my.xyz", "my.xml")` writes a GAFF starting point. Edit it as you like, but remove the
+old term when you add a new one, otherwise both act.
 
 ## Limitations
 

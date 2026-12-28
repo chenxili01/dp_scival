@@ -1,7 +1,13 @@
 """Validate the potential of a molecule against its own energy and against xTB.
 
-``ForceFieldValidator`` runs the checks, ``write_h5`` and ``read_h5`` store the records. The
-accepted potentials are described in ``potentials.py``.
+``ForceFieldValidator`` is the entry point to all three modules::
+
+    validator = ForceFieldValidator()
+    validator.validate("methanol.xyz", "methanol_morse.json", scans=[(0, 1)])
+    validator.save("baseline.h5")
+    validator.compare("baseline.h5")
+
+The accepted potentials are described in ``potentials.py``.
 Units: Å, eV, eV/Å; angles in degrees; atom indices start at 0.
 """
 
@@ -13,23 +19,13 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-import h5py
 import numpy as np
 import openmm
 import veloxchem as vlx
 import xtb
 
-from potentials import load_potential, xtb_potential
-
-
-class OutputStream(vlx.OutputStream):
-    """VeloxChem's output stream with an additional error printer."""
-
-    def print_error(self, line):
-        """Print an error line in the style of ``print_warning``."""
-        if self.state:
-            self.buffer_lines += ["*" * 11, "*  Error  * " + line, "*" * 11]
-
+from compare import atoms_over_limit, compare_records, read_h5, write_h5
+from potentials import OutputStream, load_potential, make_xml, xtb_potential
 
 # --- molecule ---------------------------------------------------------------------------------
 
@@ -67,19 +63,6 @@ def describe(molecule):
         "charge": int(molecule.get_charge()),
         "multiplicity": int(molecule.get_multiplicity()),
     }
-
-
-def atoms_over_limit(elements, deviations, limit):
-    """Text such as ``2 atoms over the limit 0.001: 1 (O) 2.0e-02, 0 (C) 1.0e-02 eV/Å``.
-
-    Lists every atom above the limit, the largest deviation first; empty if there is none.
-    """
-    atoms = [int(i) for i in np.argsort(deviations)[::-1] if deviations[i] > limit]
-    if not atoms:
-        return ""
-    listed = ", ".join(f"{i} ({elements[i]}) {deviations[i]:.1e}" for i in atoms)
-    plural = "" if len(atoms) == 1 else "s"
-    return f"{len(atoms)} atom{plural} over the limit {limit:g}: {listed} eV/Å"
 
 
 # --- check 1: force = -gradient of the energy ---------------------------------------------------
@@ -176,6 +159,36 @@ def scan_geometries(info, atoms, values):
     return geometries
 
 
+def default_scan(info, atoms):
+    """Eleven values around the present geometry: 0.15 Å or 15 degrees to each side."""
+    x = np.array(info["positions"])
+    if len(atoms) == 2:
+        centre, width = round(float(np.linalg.norm(x[atoms[0]] - x[atoms[1]])), 2), 0.15
+    else:
+        a, b = x[atoms[0]] - x[atoms[1]], x[atoms[2]] - x[atoms[1]]
+        cosine = a @ b / np.linalg.norm(a) / np.linalg.norm(b)
+        centre, width = round(float(np.degrees(np.arccos(np.clip(cosine, -1, 1))))), 15.0
+    # Rounded, so that every machine gets the same values and therefore the same id.
+    return np.linspace(centre - width, centre + width, 11).round(6)
+
+
+def prepare_scans(info, scans):
+    """Return ``{name: (atoms, values)}`` for all accepted ways to ask for scans."""
+    if not isinstance(scans, dict):
+        scans = {
+            "-".join(f"{info['elements'][a]}{a}" for a in atoms): (atoms, None)
+            for atoms in scans or ()
+        }
+    prepared = {}
+    for name, (atoms, values) in scans.items():
+        atoms = [int(a) for a in atoms]
+        if len(atoms) not in (2, 3):
+            raise ValueError(f"scan {name}: give two atoms for a bond or three for an angle")
+        values = default_scan(info, atoms) if values is None else values
+        prepared[name] = (atoms, [float(value) for value in values])
+    return prepared
+
+
 def find_minimum(values, energies):
     """Position of the lowest energy, refined by a parabola; None if at the end of the scan."""
     i = int(np.argmin(energies))
@@ -240,8 +253,24 @@ def make_id(data):
     return f"{formula}_q{info['charge']}_m{info['multiplicity']}_{'-'.join(types)}_{make_hash(data)[:8]}"
 
 
+def _title(molecule, potential):
+    """Default name of a case, such as ``methanol.xyz, xtb``."""
+    is_path = isinstance(molecule, (str, Path))
+    first = Path(molecule).name if is_path else "".join(molecule.get_labels())
+    if callable(potential):
+        return f"{first}, {getattr(potential, '__name__', type(potential).__name__)}"
+    return f"{first}, {Path(potential).name}"
+
+
 class ForceFieldValidator:
-    """Run the gradient and scan checks for one case or, one by one, for a list of cases.
+    """Validate potentials, store the records and compare them.
+
+    Methods
+        - validate: run one case.
+        - compute: run a list of cases, one by one.
+        - save, load: write the records to an h5 file, read a file.
+        - compare: compare the records with an h5 file.
+        - make_xml: write a GAFF starting point for a molecule.
 
     Instance variables
         - force_limit: largest allowed force error (eV/Å).
@@ -249,6 +278,7 @@ class ForceFieldValidator:
         - step: finite difference displacement (Å).
         - platform: OpenMM platform; Reference is double precision. Not part of the id.
         - ostream: the output stream; ``validator.ostream.mute()`` silences it.
+        - records: all results so far; repeating a case replaces its record.
     """
 
     def __init__(self, ostream=None):
@@ -258,6 +288,13 @@ class ForceFieldValidator:
         self.angle_limit = 3.0
         self.step = 1e-3
         self.platform = "Reference"
+        self.records = []
+
+    def validate(self, molecule, potential, scans=None, name=None):
+        """Run one case and return its record; see ``compute`` for the arguments."""
+        return self.compute(
+            {"molecule": molecule, "potential": potential, "scans": scans, "name": name}
+        )
 
     def compute(self, cases):
         """Return the record of a case, or the list of records for a list of cases.
@@ -266,7 +303,9 @@ class ForceFieldValidator:
 
         - ``molecule``: xyz file or VeloxChem molecule
         - ``potential``: JSON or XML file, ``"xtb"``, or function ``f(info, positions)``
-        - ``scans`` (optional): name -> (atoms, values), compared with xTB
+        - ``scans`` (optional): bonds and angles to compare with xTB, either as a list of atom
+          tuples such as ``[(0, 1), (0, 1, 5)]``, or with a chosen range as
+          ``{"C-O": ((0, 1), values)}``
         - ``name`` (optional): label for the output
 
         ``record["status"]`` is PASS, FAIL, INCONCLUSIVE, or ERROR if the case could not be
@@ -276,12 +315,53 @@ class ForceFieldValidator:
             return self._run(cases)
         return [self._run(case) for case in cases]
 
+    def save(self, path, overwrite=False):
+        """Write all records to an h5 file. Stored ids are only replaced with ``overwrite``."""
+        write_h5(path, list(self._usable().values()), overwrite)
+
+    def load(self, path):
+        """Return the records of an h5 file as ``{id: record}``."""
+        return read_h5(path)
+
+    def compare(self, path, energy_limit=1e-4, force_limit=1e-3):
+        """Compare all records with those stored in an h5 file.
+
+        Returns ``{id: (status, message)}``; limits are in eV and eV/Å.
+        """
+        stored, records = read_h5(path), self._usable()
+        outcome = compare_records(
+            {i: stored[i] for i in records if i in stored},
+            records,
+            energy_limit,
+            force_limit,
+            self.ostream,
+        )
+        for i in records.keys() - stored.keys():
+            outcome[i] = ("ERROR", f"{path} has no record with this id")
+            self.ostream.print_error(f"{i}: {outcome[i][1]}")
+        self.ostream.flush()
+        return outcome
+
+    def make_xml(self, molecule, path):
+        """Write a GAFF force field for a molecule (xyz file or VeloxChem molecule)."""
+        make_xml(self._molecule(molecule), path, self.ostream)
+
+    def _molecule(self, molecule):
+        is_path = isinstance(molecule, (str, Path))
+        return read_molecule(molecule, self.ostream) if is_path else molecule
+
+    def _usable(self):
+        errors = [r["name"] for r in self.records if r["status"] == "ERROR"]
+        if errors:
+            self.ostream.print_warning(f"left out because of errors: {', '.join(errors)}")
+            self.ostream.flush()
+        return {r["id"]: r for r in self.records if r["status"] != "ERROR"}
+
     def _run(self, case):
         name = "unnamed case"
         self.ostream.print_blank()
         try:
-            source = case["potential"]
-            name = str(case.get("name") or getattr(source, "__name__", source))
+            name = case.get("name") or _title(case["molecule"], case["potential"])
             self.ostream.print_header(name)
             self.ostream.print_header("-" * len(name))
             record = {"name": name, **self._validate(case)}
@@ -291,22 +371,23 @@ class ForceFieldValidator:
             self.ostream.print_error(f"{name}: {message}")
             record = {"name": name, "status": "ERROR", "error": message}
         self.ostream.flush()
+        self.records = [
+            old
+            for old in self.records
+            if not (
+                old["name"] == name if old["status"] == "ERROR" else old["id"] == record.get("id")
+            )
+        ]
+        self.records.append(record)
         return record
 
     def _validate(self, case):
         unknown = case.keys() - {"name", "molecule", "potential", "scans"}
         if unknown:
             raise ValueError(f"unknown case entries {sorted(unknown)}")
-        molecule = case["molecule"]
-        if isinstance(molecule, (str, Path)):
-            molecule = read_molecule(molecule, self.ostream)
-        info = describe(molecule)
+        info = describe(self._molecule(case["molecule"]))
         positions = np.array(info["positions"])
-        scans = {
-            name: ([int(a) for a in atoms], [float(v) for v in values])
-            for name, (atoms, values) in case.get("scans", {}).items()
-        }
-
+        scans = prepare_scans(info, case.get("scans"))
         if case["potential"] == "xtb" and scans:
             raise ValueError("a scan compares with xTB, so it cannot judge xTB itself")
         loaded = load_potential(case["potential"], info, self.platform, self.ostream)
@@ -387,61 +468,3 @@ class ForceFieldValidator:
             if check["status"] == "INCONCLUSIVE":
                 out.print_warning(f"{name}: {hint}")
         out.print_info(f"status: {record['status']}")
-
-
-# --- h5 files ---------------------------------------------------------------------------------
-
-
-def write_h5(path, records, overwrite=False):
-    """Add one record or a list of records to an h5 file, one group per id.
-
-    An id that is already stored is refused, unless ``overwrite`` is set. Nothing is written if
-    any record is refused. Records with status ERROR cannot be stored.
-    """
-    records = [records] if isinstance(records, dict) else list(records)
-    ids = [record.get("id") for record in records]
-    if None in ids or len(set(ids)) < len(ids):
-        raise ValueError("records need different ids; ERROR records cannot be stored")
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with h5py.File(path, "a") as file:
-        existing = [i for i in ids if i in file]
-        if existing and not overwrite:
-            raise FileExistsError(f"{path} already holds {existing}")
-        for i in existing:
-            del file[i]
-        for record in records:
-            _write(file, record["id"], record)
-
-
-def _write(group, name, value):
-    if "/" in name:
-        raise ValueError(f"the name {name!r} must not contain '/'")
-    if isinstance(value, dict):
-        subgroup = group.create_group(name, track_order=True)
-        for key, item in value.items():
-            _write(subgroup, key, item)
-    elif value is None:
-        group[name] = h5py.Empty("f")
-    elif isinstance(value, list) and value and isinstance(value[0], str):
-        group.create_dataset(name, data=value, dtype=h5py.string_dtype())
-    else:
-        group[name] = value
-
-
-def read_h5(path, record_id=None):
-    """Return ``{id: record}``, or one record if ``record_id`` is given."""
-    with h5py.File(path, "r") as file:
-        if record_id is None:
-            return {name: _read(group) for name, group in file.items()}
-        if record_id not in file:
-            raise KeyError(f"{path} has no record {record_id}; it holds {list(file)}")
-        return _read(file[record_id])
-
-
-def _read(node):
-    if isinstance(node, h5py.Group):
-        return {name: _read(item) for name, item in node.items()}
-    if node.shape is None:
-        return None
-    value = node.asstr()[()] if h5py.check_string_dtype(node.dtype) else node[()]
-    return value.tolist() if isinstance(value, (np.ndarray, np.generic)) else value

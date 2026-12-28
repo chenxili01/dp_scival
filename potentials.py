@@ -32,13 +32,22 @@ BOHR = 0.529177210903  # Å
 KJ_MOL = 1 / 96.48533212331  # eV
 
 
+class OutputStream(vlx.OutputStream):
+    """VeloxChem's output stream with an additional error printer."""
+
+    def print_error(self, line):
+        """Print an error line in the style of ``print_warning``."""
+        if self.state:
+            self.buffer_lines += ["*" * 11, "*  Error  * " + line, "*" * 11]
+
+
 def load_potential(source, info, platform_name="Reference", ostream=None):
     """Prepare a potential for the molecule described by ``info``.
 
     Returns ``evaluate`` (the function), ``form`` (text that defines the potential and enters the
     id), ``code`` (source of a Python potential) and ``form_check`` (JSON only, else None).
     """
-    ostream = ostream or vlx.OutputStream(sys.stdout)
+    ostream = ostream or OutputStream(sys.stdout)
     code, form_check = "", None
     if source == "xtb":
         form = "GFN2-xTB"
@@ -337,7 +346,7 @@ def make_xml(molecule, path, ostream=None):
     Equilibrium values come from GAFF, not from the input geometry (``eq_param=False``).
     Partial charges are zero because no RESP fit is done.
     """
-    ostream = ostream or vlx.OutputStream(sys.stdout)
+    ostream = ostream or OutputStream(sys.stdout)
     generator = vlx.MMForceFieldGenerator()
     generator.ostream.mute()
     generator.eq_param = False
@@ -345,7 +354,9 @@ def make_xml(molecule, path, ostream=None):
     for terms in (generator.bonds, generator.angles, generator.dihedrals, generator.impropers):
         for atoms, term in terms.items():
             if "guessed" in str(term["comment"]).lower():
-                ostream.print_warning(f"no GAFF parameters for atoms {atoms}, VeloxChem guessed them")
+                ostream.print_warning(
+                    f"no GAFF parameters for atoms {atoms}, VeloxChem guessed them"
+                )
     ostream.flush()
     with tempfile.TemporaryDirectory() as directory:
         generator.write_openmm_files(str(Path(directory) / "molecule"), "MOL")
