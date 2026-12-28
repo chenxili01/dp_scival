@@ -96,6 +96,8 @@ class GradientCheck(unittest.TestCase):
 
         check = v.check_gradient(faulty, [X])
         self.assertEqual((check["status"], check["atom"]), ("FAIL", 4))
+        over = [i for i, d in enumerate(check["deviation_per_atom"]) if d > check["limit"]]
+        self.assertEqual(over, [4])
 
     def test_energy_jump_is_inconclusive(self):
         check = v.check_gradient(h2("step(r-0.08)"), [np.array([[0, 0, 0], [0.8, 0, 0]])])
@@ -340,6 +342,24 @@ class Validator(unittest.TestCase):
         self.assertIn("boom", records[0]["error"])
         self.assertEqual(text.count("*  Error  * "), 8)
 
+    def test_all_wrong_atoms_are_listed(self):
+        def faulty(info, positions):
+            forces = np.zeros_like(positions)
+            forces[1, 0], forces[4, 2] = 0.02, 0.05
+            return 0.0, forces
+
+        _, text = compute({"molecule": METHANOL, "potential": faulty})
+        self.assertIn("2 atoms over the limit 0.001: 4 (H) 5.0e-02, 1 (O) 2.0e-02 eV/Å", text)
+
+    def test_atoms_without_a_finite_force_are_named(self):
+        def faulty(info, positions):
+            forces = np.zeros_like(positions)
+            forces[0, 0], forces[1, 2] = np.nan, np.inf
+            return 0.0, forces
+
+        record, _ = compute({"molecule": METHANOL, "potential": faulty})
+        self.assertIn("forces on atoms 0 (C), 1 (O)", record["error"])
+
     def test_inconclusive_prints_a_warning(self):
         record, text = compute({**CASE, "scans": {"C-O": ((0, 1), np.linspace(1.5, 1.6, 5))}})
         self.assertEqual(record["status"], "INCONCLUSIVE")
@@ -366,6 +386,10 @@ class Compare(unittest.TestCase):
             assert_same(self.record, self.changed(energy=2e-4))
         with self.assertRaisesRegex(AssertionError, r"atom 1 \(O\)"):
             assert_same(self.record, self.changed(atom=1, force=0.01))
+        two = self.changed(atom=1, force=0.01)
+        two["forces"][5][0] -= 0.02
+        with self.assertRaisesRegex(AssertionError, r"2 atoms .*: 5 \(H\) 2.0e-02, 1 \(O\) 1.0e-02"):
+            assert_same(self.record, two)
 
     def test_different_input_is_not_comparable(self):
         other, _ = compute({"molecule": ACETATE, "potential": "xtb"})

@@ -66,7 +66,7 @@ def load_potential(source, info, platform_name="Reference", ostream=None):
         form = read_xml(source)
         evaluate = openmm_potential(xml_system(info, form), platform_name)
     return {
-        "evaluate": checked(evaluate, len(info["elements"])),
+        "evaluate": checked(evaluate, info["elements"]),
         "form": form,
         "code": code,
         "form_check": form_check,
@@ -123,16 +123,20 @@ def openmm_potential(system, platform_name="Reference"):
     return evaluate
 
 
-def checked(potential, atoms):
+def checked(potential, elements):
     """Wrap a potential so that unusable output raises instead of being judged."""
 
     def evaluate(positions):
         energy, forces = potential(positions.copy())
         energy, forces = float(energy), np.array(forces, dtype=float)
-        if forces.shape != (atoms, 3):
-            raise ValueError(f"forces have shape {forces.shape}, expected ({atoms}, 3)")
-        if not (np.isfinite(energy) and np.isfinite(forces).all()):
-            raise ValueError("the potential gives NaN or infinite values")
+        if forces.shape != (len(elements), 3):
+            raise ValueError(f"forces have shape {forces.shape}, expected ({len(elements)}, 3)")
+        bad = np.flatnonzero(~np.isfinite(forces).all(axis=1))
+        if bad.size:
+            atoms = ", ".join(f"{i} ({elements[i]})" for i in bad)
+            raise ValueError(f"NaN or infinite forces on atoms {atoms}")
+        if not np.isfinite(energy):
+            raise ValueError(f"the energy is {energy}")
         return energy, forces
 
     return evaluate

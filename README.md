@@ -66,8 +66,8 @@ Info, warnings and errors are printed in VeloxChem style; `validator.ostream.mut
 python compare.py baseline.h5 new.h5 --energy-limit 1e-4 --force-limit 1e-3
 ```
 
-It reports the energy difference and the atom with the largest force difference, and exits with 1
-unless everything passes. In Python, `assert_same(old, new)` raises `AssertionError`.
+It reports the energy difference and the atom with the largest force difference, lists every atom over
+the force limit, and exits with 1 unless everything passes. In Python, `assert_same(old, new)` raises `AssertionError`.
 
 The id, for example `CH4O_q0_m1_c3-oh-h1-h1-h1-ho_97e13816`, is formula, charge, multiplicity, atom
 types and the start of a hash of the complete input: molecule, potential, scans and limits.
@@ -80,7 +80,7 @@ JSON is a new input with a new id. `write_h5` does not replace a stored id unles
 
 **Form** (JSON only). The rules written in the file must hold, see below.
 
-**Gradient.** The force must equal the negative slope of the energy, from central differences. This
+**Gradient.** A failure lists every atom over the limit, numbered from 0. The force must equal the negative slope of the energy, from central differences. This
 holds for smooth potentials without friction or other non-conservative forces. OpenMM derives
 forces from the formula itself, so the check matters most for Python potentials.
 

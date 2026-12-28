@@ -69,6 +69,19 @@ def describe(molecule):
     }
 
 
+def atoms_over_limit(elements, deviations, limit):
+    """Text such as ``2 atoms over the limit 0.001: 1 (O) 2.0e-02, 0 (C) 1.0e-02 eV/Å``.
+
+    Lists every atom above the limit, the largest deviation first; empty if there is none.
+    """
+    atoms = [int(i) for i in np.argsort(deviations)[::-1] if deviations[i] > limit]
+    if not atoms:
+        return ""
+    listed = ", ".join(f"{i} ({elements[i]}) {deviations[i]:.1e}" for i in atoms)
+    plural = "" if len(atoms) == 1 else "s"
+    return f"{len(atoms)} atom{plural} over the limit {limit:g}: {listed} eV/Å"
+
+
 # --- check 1: force = -gradient of the energy ---------------------------------------------------
 
 
@@ -105,6 +118,7 @@ def check_gradient(potential, geometries, limit=1e-3, step=1e-3):
         "status": status,
         "max_deviation": float(deviation.max()),
         "atom": int(np.unravel_index(deviation.argmax(), deviation.shape)[1]),
+        "deviation_per_atom": deviation.max(axis=0).tolist(),  # worst geometry of each atom
         "numerical_uncertainty": uncertainty,
         "max_force": largest_force,
         "limit": limit,
@@ -357,10 +371,13 @@ class ForceFieldValidator:
             if name == "form":
                 text = "; ".join(check["failed"]) or f"{check['rules']} rules hold"
             elif name == "gradient":
+                elements = record["input"]["molecule"]["elements"]
                 text = (
-                    f"force error {check['max_deviation']:.1e} eV/Å on atom {check['atom']}, "
-                    f"limit {check['limit']:g}"
+                    f"force error {check['max_deviation']:.1e} eV/Å on atom {check['atom']} "
+                    f"({elements[check['atom']]}), limit {check['limit']:g}"
                 )
+                if check["status"] == "FAIL":
+                    text = atoms_over_limit(elements, check["deviation_per_atom"], check["limit"])
                 hint = "numerical slope is unreliable, is the energy smooth?"
             else:
                 low = {k: "none" if m is None else f"{m:.3f}" for k, m in check["minimum"].items()}

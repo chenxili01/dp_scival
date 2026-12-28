@@ -8,32 +8,35 @@ import sys
 
 import numpy as np
 
-from validator import OutputStream, read_h5
+from validator import OutputStream, atoms_over_limit, read_h5
 
 
 def assert_same(reference, record, energy_limit=1e-4, force_limit=1e-3):
     """Raise ``AssertionError`` if the energy (eV) or any atomic force (eV/Å) differs too much.
 
     The force deviation of an atom is the length of the difference vector. Different inputs
-    cannot be compared and raise ``ValueError``. Returns the deviations.
+    cannot be compared and raise ``ValueError``. The error lists every atom over the force limit.
+    Returns the deviations.
     """
     if reference["hash"] != record["hash"]:
         raise ValueError(f"different inputs: {reference['id']} and {record['id']}")
     energy = abs(record["energy"] - reference["energy"])
     forces = np.linalg.norm(np.subtract(record["forces"], reference["forces"]), axis=1)
     atom = int(forces.argmax())
-    element = reference["input"]["molecule"]["elements"][atom]
+    elements = reference["input"]["molecule"]["elements"]
     text = (
         f"energy differs by {energy:.2e} eV (limit {energy_limit:g}), largest force difference "
-        f"{forces[atom]:.2e} eV/Å on atom {atom} ({element}) (limit {force_limit:g})"
+        f"{forces[atom]:.2e} eV/Å on atom {atom} ({elements[atom]}) (limit {force_limit:g})"
     )
     if energy > energy_limit or forces[atom] > force_limit:
+        over = atoms_over_limit(elements, forces, force_limit)
+        text += f"; {over}" if over else ""
         raise AssertionError(text)  # like assert, but also active with python -O
     return {
         "energy": energy,
         "max_force": float(forces[atom]),
         "atom": atom,
-        "element": element,
+        "element": elements[atom],
         "message": text,
     }
 
