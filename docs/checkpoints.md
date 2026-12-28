@@ -26,3 +26,8 @@ The harmonic potential is checked against a hand calculation. `pytest`: 91 passe
 tblite 0.8.0 and OpenMM 8.6.1, real calculations. xTB is checked against the SiH4 energy in
 the tblite documentation and against raw tblite output; OpenMM against the analytical
 expression and a dimer worked out by hand. `pytest`: 122 passed.
+
+## Stage 4: regression and batch execution
+
+Baseline store without overwrite, sequential runner with exception isolation.
+`pytest`: 161 passed.
