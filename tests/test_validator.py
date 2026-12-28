@@ -104,6 +104,45 @@ class GradientCheck(unittest.TestCase):
         self.assertEqual(check["status"], "INCONCLUSIVE")
 
 
+class InvarianceCheck(unittest.TestCase):
+    @staticmethod
+    def with_extra(energy, forces):
+        gaff = p.openmm_potential(p.xml_system(INFO, GAFF))
+
+        def potential(info, x):
+            e, f = gaff(x)
+            return e + energy(x), f + forces(x)
+
+        return potential
+
+    def broken(self, potential, **settings):
+        record, _ = compute({"molecule": METHANOL, "potential": potential, **settings})
+        # All three errors have consistent forces, which the gradient check accepts.
+        self.assertEqual(record["checks"]["gradient"]["status"], "PASS")
+        return record["checks"]["invariance"].get("broken"), record["status"]
+
+    def test_dependence_on_position(self):
+        trap = self.with_extra(lambda x: 0.025 * (x**2).sum(), lambda x: -0.05 * x)
+        self.assertEqual(self.broken(trap), (["translation", "rotation"], "FAIL"))
+        self.assertEqual(self.broken(trap, external_field=True), (None, "PASS"))
+
+    def test_constant_pull(self):
+        def pull(x):
+            return np.tile([0, 0, -0.3], (len(x), 1))
+
+        wrong = self.with_extra(lambda x: 0.3 * x[:, 2].sum(), pull)
+        self.assertEqual(self.broken(wrong), (["translation", "rotation"], "FAIL"))
+
+    def test_preferred_direction(self):
+        def orient(x):
+            forces = np.zeros_like(x)
+            forces[0, 2], forces[1, 2] = 0.1, -0.1
+            return forces
+
+        wrong = self.with_extra(lambda x: 0.1 * (x[1, 2] - x[0, 2]), orient)
+        self.assertEqual(self.broken(wrong), (["rotation"], "FAIL"))
+
+
 class ScanCheck(unittest.TestCase):
     def check(self, xml, values=SCANS["C-O"][1]):
         return v.check_scan(INFO, p.openmm_potential(p.xml_system(INFO, xml)), (0, 1), values, 0.02)
@@ -193,7 +232,7 @@ class JsonPotential(unittest.TestCase):
         for term in self.terms:
             term.pop("rules", None)
         record, _ = self.run_terms()
-        self.assertEqual(list(record["checks"]), ["gradient"])
+        self.assertEqual(list(record["checks"]), ["gradient", "invariance"])
 
     def test_layout_does_not_change_the_id_but_a_parameter_does(self):
         first, _ = self.run_terms()
@@ -306,7 +345,8 @@ class Validator(unittest.TestCase):
         first, _ = compute(CASE)
         again, _ = compute({**CASE, "name": "other name"}, platform="CPU")
         morse, _ = compute({**CASE, "potential": EXAMPLES / "methanol_morse.xml"})
-        self.assertRegex(first["id"], r"^CH4O_q0_m1_c3-oh-h1-h1-h1-ho_[0-9a-f]{8}$")
+        self.assertRegex(first["id"], r"^CH4O_q0_m1_c3-oh-h1-h1-h1-ho_methanol_gaff_[0-9a-f]{8}$")
+        self.assertNotEqual(first["id"], morse["id"])
         self.assertEqual(first["hash"], again["hash"])
         self.assertNotEqual(first["hash"], morse["hash"])
 
@@ -322,7 +362,8 @@ class Validator(unittest.TestCase):
             record = validator.validate(*args)
             self.assertEqual(record["status"], "PASS")
             self.assertEqual(
-                list(record["checks"]), ["form", "gradient", "scan C0-O1", "scan C0-O1-H5"]
+                list(record["checks"]),
+                ["form", "gradient", "invariance", "scan C0-O1", "scan C0-O1-H5"],
             )
             validator.save(path)
             self.assertEqual(validator.load(path), {record["id"]: record})
@@ -338,11 +379,57 @@ class Validator(unittest.TestCase):
                 validator.validate(METHANOL, Path(directory) / "m.xml")["status"], "PASS"
             )
 
+    def test_rewritten_formula_finds_its_baseline(self):
+        terms = json.loads((EXAMPLES / "methanol_gaff.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            path, baseline = Path(directory) / "mine.json", Path(directory) / "b.h5"
+
+            def validate(form, k=1.0):
+                changed = copy.deepcopy(terms)
+                changed[0]["form"] = form
+                changed[0].pop("rules")
+                changed[0]["parameters"]["c3-oh"]["k"] *= k
+                path.write_text(json.dumps(changed), encoding="utf-8")
+                validator = v.ForceFieldValidator(quiet())
+                validator.force_limit = 2e-3 if k != 1 else 1e-3  # a setting of the check only
+                return validator, validator.validate(METHANOL, path)
+
+            validator, first = validate("k/2*(r-r0)^2")
+            validator.save(baseline)
+            validator, second = validate("0.5*k*(r-r0)*(r-r0)")
+            self.assertNotEqual(first["hash"], second["hash"])
+            self.assertEqual(validator.compare(baseline)[first["id"]][0], "PASS")
+            self.assertEqual(validator.compare(baseline, migration=True)[first["id"]][0], "ERROR")
+            validator, _ = validate("k/2*(r-r0)^2", k=1.1)
+            self.assertEqual(validator.compare(baseline)[first["id"]][0], "FAIL")
+
+    def test_only_passed_records_become_a_baseline(self):
+        def wrong(info, positions):
+            return 0.0, np.ones_like(positions)
+
+        validator = v.ForceFieldValidator(quiet())
+        validator.validate(METHANOL, "xtb")
+        validator.validate(METHANOL, wrong)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "b.h5"
+            with self.assertRaisesRegex(ValueError, r"wrong \(FAIL\)"):
+                validator.save(path)
+            self.assertFalse(path.exists())
+            validator.save(path, allow_failed=True)
+            self.assertEqual(len(validator.load(path)), 2)
+
+    def test_replacing_other_input_warns(self):
+        validator_cases = [CASE, {**CASE, "scans": None}]
+        _, text = compute(validator_cases)
+        self.assertIn("* Warning * replaces a record", text)
+
     def test_each_failed_case_is_kept(self):
         validator = v.ForceFieldValidator(quiet())
         for name in ("a.xyz", "b.xyz", "b.xyz"):
             validator.validate(name, "xtb")
-        self.assertEqual([r["name"] for r in validator.records], ["a.xyz, xtb", "b.xyz, xtb"])
+        self.assertEqual(
+            [r["name"] for r in validator.records], ["a.xyz, GFN2-xTB", "b.xyz, GFN2-xTB"]
+        )
 
     def test_default_scan_range(self):
         np.testing.assert_allclose(v.default_scan(INFO, (0, 1))[[0, 5, 10]], [1.25, 1.40, 1.55])
@@ -447,6 +534,20 @@ class Compare(unittest.TestCase):
             outcome = compare_records(read_h5(old), read_h5(new), ostream=quiet())
         self.assertEqual(outcome[self.record["id"]][0], "FAIL")
         self.assertEqual(outcome[other["id"]][0], "ERROR")
+
+    def test_migration_needs_the_same_versions(self):
+        i = self.record["id"]
+
+        def outcome(change, migration):
+            other = copy.deepcopy(self.record)
+            other["versions"].update(change)
+            return compare_records(
+                {i: self.record}, {i: other}, migration=migration, ostream=quiet()
+            )[i][0]
+
+        self.assertEqual(outcome({"openmm": "7.0"}, False), "PASS")
+        self.assertEqual(outcome({"openmm": "7.0"}, True), "ERROR")
+        self.assertEqual(outcome({"system": "Linux x86_64"}, True), "PASS")
 
     def test_stored_baseline_is_reproduced(self):
         baseline = read_h5(EXAMPLES / "baseline.h5", self.record["id"])

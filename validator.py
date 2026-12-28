@@ -25,7 +25,7 @@ import veloxchem as vlx
 import xtb
 
 from compare import atoms_over_limit, compare_records, read_h5, write_h5
-from potentials import OutputStream, load_potential, make_xml, xtb_potential
+from potentials import OutputStream, load_potential, make_xml, potential_name, xtb_potential
 
 # --- molecule ---------------------------------------------------------------------------------
 
@@ -109,7 +109,47 @@ def check_gradient(potential, geometries, limit=1e-3, step=1e-3):
     }
 
 
-# --- check 2: same minimum as xTB in a geometry scan --------------------------------------------
+# --- check 2: isolated molecule ------------------------------------------------------------------
+
+
+def check_invariance(potential, positions, energy_limit=1e-5, force_limit=1e-3):
+    """Move and rotate the whole molecule: the energy stays, the forces rotate with it.
+
+    This follows from the symmetry of empty space and needs no reference. It does not apply to
+    potentials with an external field or with atoms tied to fixed positions.
+    """
+    axis = np.array([1.0, 2.0, 3.0]) / np.sqrt(14)
+    cross = np.cross(np.eye(3), -axis)
+    angle = np.radians(40)
+    rotation = np.eye(3) + np.sin(angle) * cross + (1 - np.cos(angle)) * cross @ cross
+    energy, forces = potential(positions)
+    centre = positions.mean(axis=0)
+    moves = {
+        "translation": (positions + [1.3, -0.7, 2.1], forces),
+        "rotation": ((positions - centre) @ rotation.T + centre, forces @ rotation.T),
+    }
+    changes = {}
+    for name, (moved, expected) in moves.items():
+        new_energy, new_forces = potential(moved)
+        changes[name] = {
+            "energy": abs(new_energy - energy),
+            "force_per_atom": np.linalg.norm(new_forces - expected, axis=1).tolist(),
+        }
+    broken = [
+        name
+        for name, change in changes.items()
+        if change["energy"] > energy_limit or max(change["force_per_atom"]) > force_limit
+    ]
+    return {
+        "status": "FAIL" if broken else "PASS",
+        "broken": broken,
+        "changes": changes,
+        "energy_limit": energy_limit,
+        "limit": force_limit,
+    }
+
+
+# --- check 3: same minimum as xTB in a geometry scan --------------------------------------------
 
 
 def scan_geometries(info, atoms, values):
@@ -237,12 +277,13 @@ def make_hash(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def make_id(data):
-    """``<formula>_q<charge>_m<multiplicity>_<atom types>_<first 8 digits of the hash>``.
+def make_id(info, potential):
+    """``<formula>_q<charge>_m<multiplicity>_<atom types>_<potential name>_<molecule hash>``.
 
-    Up to 20 atoms all types are listed in atom order, for larger molecules each type once.
+    The id names a calculation, so that a changed version of a potential finds its baseline. The
+    definition of the potential is part of ``record["hash"]`` only. Up to 20 atoms all types are
+    listed in atom order, for larger molecules each type once.
     """
-    info = data["molecule"]
     count = Counter(info["elements"])
     first = [e for e in ("C", "H") if e in count] if "C" in count else []
     order = first + sorted(count.keys() - set(first))
@@ -250,20 +291,22 @@ def make_id(data):
     types = info["atom_types"]
     if len(types) > 20:
         types = sorted(set(types))
-    return f"{formula}_q{info['charge']}_m{info['multiplicity']}_{'-'.join(types)}_{make_hash(data)[:8]}"
+    parts = [formula, f"q{info['charge']}", f"m{info['multiplicity']}", "-".join(types)]
+    return "_".join([*parts, potential, make_hash(info)[:8]])
 
 
 def _title(molecule, potential):
     """Default name of a case, such as ``methanol.xyz, xtb``."""
     is_path = isinstance(molecule, (str, Path))
     first = Path(molecule).name if is_path else "".join(molecule.get_labels())
-    if callable(potential):
-        return f"{first}, {getattr(potential, '__name__', type(potential).__name__)}"
-    return f"{first}, {Path(potential).name}"
+    return f"{first}, {potential_name(potential)}"
 
 
 class ForceFieldValidator:
     """Validate potentials, store the records and compare them.
+
+    Checks: rules of a JSON form, force against energy gradient, invariance when the molecule is
+    moved or rotated, and optionally energy minima against xTB.
 
     Methods
         - validate: run one case.
@@ -274,6 +317,7 @@ class ForceFieldValidator:
 
     Instance variables
         - force_limit: largest allowed force error (eV/Å).
+        - energy_limit: largest allowed energy change when the molecule is moved (eV).
         - bond_limit, angle_limit: largest allowed shift of a minimum (Å, degrees).
         - step: finite difference displacement (Å).
         - platform: OpenMM platform; Reference is double precision. Not part of the id.
@@ -284,16 +328,23 @@ class ForceFieldValidator:
     def __init__(self, ostream=None):
         self.ostream = ostream or OutputStream(sys.stdout)
         self.force_limit = 1e-3
+        self.energy_limit = 1e-5
         self.bond_limit = 0.02
         self.angle_limit = 3.0
         self.step = 1e-3
         self.platform = "Reference"
         self.records = []
 
-    def validate(self, molecule, potential, scans=None, name=None):
+    def validate(self, molecule, potential, scans=None, name=None, external_field=False):
         """Run one case and return its record; see ``compute`` for the arguments."""
         return self.compute(
-            {"molecule": molecule, "potential": potential, "scans": scans, "name": name}
+            {
+                "molecule": molecule,
+                "potential": potential,
+                "scans": scans,
+                "name": name,
+                "external_field": external_field,
+            }
         )
 
     def compute(self, cases):
@@ -307,6 +358,8 @@ class ForceFieldValidator:
           tuples such as ``[(0, 1), (0, 1, 5)]``, or with a chosen range as
           ``{"C-O": ((0, 1), values)}``
         - ``name`` (optional): label for the output
+        - ``external_field`` (optional): True if the potential is meant to depend on the position
+          or orientation of the molecule; this skips the invariance check
 
         ``record["status"]`` is PASS, FAIL, INCONCLUSIVE, or ERROR if the case could not be
         run. An ERROR never stops the remaining cases.
@@ -315,17 +368,27 @@ class ForceFieldValidator:
             return self._run(cases)
         return [self._run(case) for case in cases]
 
-    def save(self, path, overwrite=False):
-        """Write all records to an h5 file. Stored ids are only replaced with ``overwrite``."""
-        write_h5(path, list(self._usable().values()), overwrite)
+    def save(self, path, overwrite=False, allow_failed=False):
+        """Write all records to an h5 file.
+
+        A baseline must be validated: records that did not PASS are refused, unless
+        ``allow_failed`` is set. Stored ids are only replaced with ``overwrite``.
+        """
+        records = list(self._usable().values())
+        failed = [f"{r['name']} ({r['status']})" for r in records if r["status"] != "PASS"]
+        if failed and not allow_failed:
+            raise ValueError(f"nothing saved, these did not pass: {', '.join(failed)}")
+        write_h5(path, records, overwrite)
 
     def load(self, path):
         """Return the records of an h5 file as ``{id: record}``."""
         return read_h5(path)
 
-    def compare(self, path, energy_limit=1e-4, force_limit=1e-3):
+    def compare(self, path, energy_limit=1e-4, force_limit=1e-3, migration=False):
         """Compare all records with those stored in an h5 file.
 
+        With ``migration=True`` only the computing environment may differ, not the program
+        versions or the potential.
         Returns ``{id: (status, message)}``; limits are in eV and eV/Å.
         """
         stored, records = read_h5(path), self._usable()
@@ -334,6 +397,7 @@ class ForceFieldValidator:
             records,
             energy_limit,
             force_limit,
+            migration,
             self.ostream,
         )
         for i in records.keys() - stored.keys():
@@ -370,6 +434,9 @@ class ForceFieldValidator:
             message = f"{type(error).__name__}: {error}"
             self.ostream.print_error(f"{name}: {message}")
             record = {"name": name, "status": "ERROR", "error": message}
+        for old in self.records:
+            if "id" in record and old.get("id") == record["id"] and old["hash"] != record["hash"]:
+                self.ostream.print_warning("replaces a record with the same id but other input")
         self.ostream.flush()
         self.records = [
             old
@@ -382,7 +449,7 @@ class ForceFieldValidator:
         return record
 
     def _validate(self, case):
-        unknown = case.keys() - {"name", "molecule", "potential", "scans"}
+        unknown = case.keys() - {"name", "molecule", "potential", "scans", "external_field"}
         if unknown:
             raise ValueError(f"unknown case entries {sorted(unknown)}")
         info = describe(self._molecule(case["molecule"]))
@@ -398,9 +465,11 @@ class ForceFieldValidator:
             "potential": loaded["form"],
             "scans": {name: {"atoms": a, "values": v} for name, (a, v) in scans.items()},
             "xtb_method": "GFN2-xTB",
+            "external_field": bool(case.get("external_field")),
             "step": self.step,
             "limits": {
                 "force": self.force_limit,
+                "energy": self.energy_limit,
                 "bond": self.bond_limit,
                 "angle": self.angle_limit,
             },
@@ -414,15 +483,21 @@ class ForceFieldValidator:
         if loaded["form_check"]:
             checks["form"] = loaded["form_check"]
         checks["gradient"] = check_gradient(potential, geometries, self.force_limit, self.step)
+        checks["invariance"] = (
+            {"status": "SKIP"}
+            if data["external_field"]
+            else check_invariance(potential, positions, self.energy_limit, self.force_limit)
+        )
         for name, (atoms, values) in scans.items():
             limit = self.bond_limit if len(atoms) == 2 else self.angle_limit
             checks[f"scan {name}"] = check_scan(info, potential, atoms, values, limit)
         found = {check["status"] for check in checks.values()}
         return {
-            "id": make_id(data),
+            "id": make_id(info, potential_name(case["potential"])),
             "hash": make_hash(data),
             "status": next(s for s in ("FAIL", "INCONCLUSIVE", "PASS") if s in found),
             "input": data,
+            "potential_name": potential_name(case["potential"]),
             "potential_code": loaded["code"],
             "energy": energy,
             "forces": forces.tolist(),
@@ -444,15 +519,29 @@ class ForceFieldValidator:
             },
         }
 
+    @staticmethod
+    def _describe_invariance(elements, check):
+        if check["status"] == "SKIP":
+            return "the potential has an external field"
+        if check["status"] == "PASS":
+            return "same energy and forces after moving and rotating the molecule"
+        texts = []
+        for name in check["broken"]:
+            change = check["changes"][name]
+            over = atoms_over_limit(elements, change["force_per_atom"], check["limit"])
+            text = f"{name} changes the energy by {change['energy']:.1e} eV"
+            texts.append(f"{text}, {over}" if over else text)
+        return "; ".join(texts)
+
     def _report(self, record):
         out = self.ostream
         out.print_info(f"id: {record['id']}")
+        elements = record["input"]["molecule"]["elements"]
         for name, check in record["checks"].items():
             hint = ""
             if name == "form":
                 text = "; ".join(check["failed"]) or f"{check['rules']} rules hold"
             elif name == "gradient":
-                elements = record["input"]["molecule"]["elements"]
                 text = (
                     f"force error {check['max_deviation']:.1e} eV/Å on atom {check['atom']} "
                     f"({elements[check['atom']]}), limit {check['limit']:g}"
@@ -460,6 +549,8 @@ class ForceFieldValidator:
                 if check["status"] == "FAIL":
                     text = atoms_over_limit(elements, check["deviation_per_atom"], check["limit"])
                 hint = "numerical slope is unreliable, is the energy smooth?"
+            elif name == "invariance":
+                text = self._describe_invariance(elements, check)
             else:
                 low = {k: "none" if m is None else f"{m:.3f}" for k, m in check["minimum"].items()}
                 text = f"minimum {low['potential']}, xTB {low['xtb']}, limit {check['limit']:g}"

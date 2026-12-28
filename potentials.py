@@ -41,11 +41,20 @@ class OutputStream(vlx.OutputStream):
             self.buffer_lines += ["*" * 11, "*  Error  * " + line, "*" * 11]
 
 
+def potential_name(source):
+    """File name without extension, function name, or ``GFN2-xTB``."""
+    if isinstance(source, str) and source == "xtb":
+        return "GFN2-xTB"
+    if callable(source):
+        return getattr(source, "__name__", type(source).__name__)
+    return Path(source).stem
+
+
 def load_potential(source, info, platform_name="Reference", ostream=None):
     """Prepare a potential for the molecule described by ``info``.
 
-    Returns ``evaluate`` (the function), ``form`` (text that defines the potential and enters the
-    id), ``code`` (source of a Python potential) and ``form_check`` (JSON only, else None).
+    Returns ``evaluate`` (the function), ``form`` (text that defines the
+    potential), ``code`` (source of a Python potential) and ``form_check`` (JSON only, else None).
     """
     ostream = ostream or OutputStream(sys.stdout)
     code, form_check = "", None
@@ -56,8 +65,7 @@ def load_potential(source, info, platform_name="Reference", ostream=None):
             return xtb_potential(info, positions)
 
     elif callable(source):
-        # The name identifies the potential; the code may change between versions.
-        form = f"python:{getattr(source, '__name__', type(source).__name__)}"
+        form = f"python:{potential_name(source)}"
 
         def evaluate(positions):
             return source(info, positions)

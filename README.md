@@ -28,7 +28,7 @@ python -m unittest discover tests
 
 | Method | Does | Module behind it |
 |---|---|---|
-| `validate(molecule, potential, scans, name)` | runs one case and returns its record | `validator.py`, `potentials.py` |
+| `validate(molecule, potential, scans, name, external_field)` | runs one case and returns its record | `validator.py`, `potentials.py` |
 | `compute(cases)` | runs a list of cases one by one | `validator.py` |
 | `save(path)`, `load(path)` | writes all records to an h5 file, reads a file | `compare.py` |
 | `compare(path)` | compares all records with an h5 file | `compare.py` |
@@ -46,7 +46,7 @@ each side of the input geometry. For another range use `scans={"C-O": ((0, 1), v
 
 **Molecules** are xyz files whose comment line holds `charge=-1 multiplicity=1`, or VeloxChem molecules.
 
-**Settings** are attributes: `force_limit`, `bond_limit`, `angle_limit`, `step`, `platform`. Output is in
+**Settings** are attributes: `force_limit`, `energy_limit`, `bond_limit`, `angle_limit`, `step`, `platform`. Output is in
 VeloxChem style; `validator.ostream.mute()` turns it off.
 
 | Status | Meaning |
@@ -68,21 +68,31 @@ It reports the energy difference and the atom with the largest force difference,
 the force limit, and exits with 1 unless everything passes. In Python, `assert_same(old, new)` raises
 `AssertionError`.
 
-The id, for example `CH4O_q0_m1_c3-oh-h1-h1-h1-ho_d94f6bf5`, is formula, charge, multiplicity, atom
-types and the start of a hash of the complete input: molecule, potential, scans and limits.
-Different hashes mean different inputs, which are not compared. Platform and software versions are
-stored but not hashed. For a Python potential only its *name* is hashed and its code is stored
-beside it, so a new version of the function is compared with its old baseline. An edited XML or
-JSON is a new input with a new id. `save` does not replace a stored id
+Records are matched by id, for example `CH4O_q0_m1_c3-oh-h1-h1-h1-ho_methanol_morse_a8d22a11`: formula,
+charge, multiplicity, atom types, name of the potential (file or function), and a hash of the molecule.
+A potential that is rewritten or changed under the same name is therefore compared with its old
+baseline, and a warning says that its definition differs. `record["hash"]` covers the complete input.
+
+- **Migration:** `compare(path, migration=True)` or `--migration`. Only the environment may differ; other
+  versions of OpenMM, VeloxChem or xtb-python, or a changed potential, are an ERROR.
+- **Regression:** without it, such changes are printed as warnings and the numbers decide.
+
+`save` refuses records that did not PASS unless `allow_failed=True`, and does not replace a stored id
 unless `overwrite=True`.
 
 ## The checks and when they apply
+
+The first three need no reference result, which suits new potentials.
 
 **Form** (JSON only). The rules written in the file must hold, see below.
 
 **Gradient.** A failure lists every atom over the limit, numbered from 0. The force must equal the negative slope of the energy, from central differences. This
 holds for smooth potentials without friction or other non-conservative forces. OpenMM derives
 forces from the formula itself, so the check matters most for Python potentials.
+
+**Invariance.** The molecule is moved and rotated. Its energy must not change and its forces must rotate
+with it. This needs no reference and holds for every isolated molecule. For a potential with a real
+external field or fixed positions, use `external_field=True` to skip it.
 
 **Scan.** A bond or angle is varied and the position of the energy minimum is compared with GFN2-xTB.
 This makes sense for potentials meant to describe molecular structure, for molecules that xTB

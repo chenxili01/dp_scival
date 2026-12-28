@@ -91,12 +91,12 @@ def atoms_over_limit(elements, deviations, limit):
 def assert_same(reference, record, energy_limit=1e-4, force_limit=1e-3):
     """Raise ``AssertionError`` if the energy (eV) or any atomic force (eV/Å) differs too much.
 
-    The force deviation of an atom is the length of the difference vector. Different inputs
-    cannot be compared and raise ``ValueError``. The error lists every atom over the force limit.
+    The force deviation of an atom is the length of the difference vector. Records with different
+    ids (another molecule or potential name) cannot be compared and raise ``ValueError``. The error lists every atom over the force limit.
     Returns the deviations.
     """
-    if reference["hash"] != record["hash"]:
-        raise ValueError(f"different inputs: {reference['id']} and {record['id']}")
+    if reference["id"] != record["id"]:
+        raise ValueError(f"different calculations: {reference['id']} and {record['id']}")
     energy = abs(record["energy"] - reference["energy"])
     forces = np.linalg.norm(np.subtract(record["forces"], reference["forces"]), axis=1)
     atom = int(forces.argmax())
@@ -118,8 +118,36 @@ def assert_same(reference, record, energy_limit=1e-4, force_limit=1e-3):
     }
 
 
-def compare_records(references, records, energy_limit=1e-4, force_limit=1e-3, ostream=None):
+PROGRAMS = ("openmm", "veloxchem", "xtb-python")
+
+
+def changes(reference, record):
+    """What differs apart from the results, as ``({name: text}, names that a migration forbids)``."""
+    found = {}
+    old, new = (
+        {**r["versions"], "OpenMM platform": r["precision"]["openmm_platform"]}
+        for r in (reference, record)
+    )
+    for name in old:
+        if old[name] != new.get(name):
+            found[name] = f"{name} differs: {old[name]} and {new.get(name)}"
+    # The definition of the potential, not the settings of the checks, determines the numbers.
+    if (reference["input"]["potential"], reference["potential_code"]) != (
+        record["input"]["potential"],
+        record["potential_code"],
+    ):
+        found["potential"] = f"the definition of potential {reference['potential_name']} differs"
+    return found, [name for name in found if name in (*PROGRAMS, "potential")]
+
+
+def compare_records(
+    references, records, energy_limit=1e-4, force_limit=1e-3, migration=False, ostream=None
+):
     """Compare each reference with the record of the same id; both are ``{id: record}``.
+
+    Changed programs, platforms and definitions of the potential are printed as warnings. With
+    ``migration=True`` only the computing environment may differ: changed versions of the
+    calculation programs or a changed potential are an ERROR.
 
     Returns ``{id: (status, message)}``. FAIL is a deviation beyond the limits, ERROR a record that
     is missing or cannot be compared.
@@ -130,9 +158,11 @@ def compare_records(references, records, energy_limit=1e-4, force_limit=1e-3, os
         try:
             if i not in records:
                 raise ValueError("no record with this id to compare with")
-            for name, version in reference["versions"].items():
-                text = f"{name} differs: {version} and {records[i]['versions'].get(name)}"
-                if records[i]["versions"].get(name) != version and text not in warned:
+            found, forbidden = changes(reference, records[i])
+            if migration and forbidden:
+                raise ValueError("not a migration, " + "; ".join(found[n] for n in forbidden))
+            for text in found.values():
+                if text not in warned:
                     warned.add(text)
                     ostream.print_warning(text)
             deviation = assert_same(reference, records[i], energy_limit, force_limit)
@@ -154,8 +184,15 @@ if __name__ == "__main__":
     parser.add_argument("new")
     parser.add_argument("--energy-limit", type=float, default=1e-4, help="eV")
     parser.add_argument("--force-limit", type=float, default=1e-3, help="eV/Å")
+    parser.add_argument(
+        "--migration", action="store_true", help="versions and potentials must be the same"
+    )
     args = parser.parse_args()
     result = compare_records(
-        read_h5(args.reference), read_h5(args.new), args.energy_limit, args.force_limit
+        read_h5(args.reference),
+        read_h5(args.new),
+        args.energy_limit,
+        args.force_limit,
+        args.migration,
     )
     sys.exit(any(status != "PASS" for status, _ in result.values()))
