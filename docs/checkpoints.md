@@ -10,3 +10,8 @@ specify was measured directly on distorted water:
 - SCF non-convergence raises `TBLiteRuntimeError("SCF not converged in N cycles")`
 - an odd-electron system with `uhf=0` is accepted silently and computed as a doublet,
   so the adapter must reject a charge/multiplicity mismatch itself
+
+## Stage 1: core SDK
+
+Models, interfaces, result type, units, validity and comparability checks.
+`pytest`: 49 passed.
