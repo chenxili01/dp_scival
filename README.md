@@ -159,4 +159,5 @@ old term when you add a new one, otherwise both act.
 - JSON potentials have no improper torsions and no wildcard atom types; use an XML for these.
 - XML files with embedded Python or `<Include>` are refused. Python potentials are ordinary code: run
   only functions you trust.
-- Tested on macOS arm64 only, with VeloxChem 1.0.0 / OpenMM 8.6.1 and 1.0rc4 / 8.4.
+- Tested on macOS arm64 (VeloxChem 1.0.0 / OpenMM 8.6.1 and 1.0rc4 / 8.4) and Ubuntu 24.04 x86_64
+  (1.0.0 / 8.6.1), on the OpenMM platforms Reference and CPU. GPUs are not tested.
