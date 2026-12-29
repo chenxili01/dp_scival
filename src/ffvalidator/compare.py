@@ -6,7 +6,10 @@ This serves two purposes: another machine, or a new version against a baseline.
 """
 
 import argparse
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import h5py
@@ -21,21 +24,28 @@ def write_h5(path, records, overwrite=False):
     """Add one record or a list of records to an h5 file, one group per id.
 
     An id that is already stored is refused, unless ``overwrite`` is set. Nothing is written if
-    any record is refused. Records with status ERROR cannot be stored.
+    any record is refused or cannot be written. Records with status ERROR cannot be stored.
     """
     records = [records] if isinstance(records, dict) else list(records)
     ids = [record.get("id") for record in records]
     if None in ids or len(set(ids)) < len(ids):
         raise ValueError("records need different ids; ERROR records cannot be stored")
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with h5py.File(path, "a") as file:
-        existing = [i for i in ids if i in file]
-        if existing and not overwrite:
-            raise FileExistsError(f"{path} already holds {existing}")
-        for i in existing:
-            del file[i]
-        for record in records:
-            _write(file, record["id"], record)
+    path = Path(path).resolve()  # a link stays a link
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Work on a copy next to the file, so that a failure leaves the file as it was.
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        copy = Path(directory) / path.name
+        if path.exists():
+            shutil.copy(path, copy)
+        with h5py.File(copy, "a") as file:
+            existing = [i for i in ids if i in file]
+            if existing and not overwrite:
+                raise FileExistsError(f"{path} already holds {existing}")
+            for i in existing:
+                del file[i]
+            for record in records:
+                _write(file, record["id"], record)
+        os.replace(copy, path)
 
 
 def _write(group, name, value):

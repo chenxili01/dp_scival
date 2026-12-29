@@ -334,6 +334,27 @@ class Files(unittest.TestCase):
         with self.assertRaises(ValueError):
             write_h5(path, {"status": "ERROR"})
 
+    def test_failed_write_leaves_the_file_unchanged(self):
+        path = self.directory / "r.h5"
+        write_h5(path, {"id": "a", "energy": 1.0})
+        path.chmod(0o640)
+        before = path.read_bytes()
+        bad = [{"id": "a", "energy": 2.0}, {"id": "b", "checks": {"scan C/O": 1}}]
+        with self.assertRaises(ValueError):
+            write_h5(path, bad, overwrite=True)
+        self.assertEqual(path.read_bytes(), before)
+        with self.assertRaises(ValueError):
+            write_h5(self.directory / "new.h5", bad)
+        self.assertEqual(list(self.directory.iterdir()), [path])
+        # A successful write replaces the file, but keeps its permissions and links to it.
+        link = self.directory / "link.h5"
+        link.symlink_to(path)
+        write_h5(link, bad[0], overwrite=True)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(read_h5(path), {"a": bad[0]})
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(sorted(self.directory.iterdir()), [link, path])
+
     def test_empty_values_survive_h5(self):
         record = {"id": "a", "none": None, "text": "", "empty": [], "flag": True}
         write_h5(self.directory / "r.h5", record)
