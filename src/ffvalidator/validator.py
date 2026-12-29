@@ -11,6 +11,7 @@ The accepted potentials are described in ``potentials.py``.
 Units: Å, eV, eV/Å; angles in degrees; atom indices start at 0.
 """
 
+import functools
 import hashlib
 import json
 import platform
@@ -471,8 +472,12 @@ class ForceFieldValidator:
         unknown = case.keys() - {"name", "molecule", "potential", "scans", "external_field"}
         if unknown:
             raise ValueError(f"unknown case entries {sorted(unknown)}")
-        if potential_name(case["potential"]) == "<lambda>":
-            raise ValueError("a lambda has no name for the id, use a function with a name (def)")
+        source = case["potential"]
+        unnamed = isinstance(source, functools.partial) and not hasattr(source, "__name__")
+        if unnamed or potential_name(source) == "<lambda>":
+            raise ValueError(
+                "a lambda or partial has no name for the id, use a function with a name (def)"
+            )
         info = describe(self._molecule(case["molecule"]))
         positions = np.array(info["positions"])
         scans = prepare_scans(info, case.get("scans"))

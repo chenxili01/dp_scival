@@ -72,7 +72,8 @@ def load_potential(source, info, platform_name="Reference", ostream=None):
             return source(copy.deepcopy(info), positions)  # the function may change its input
 
         try:
-            code = inspect.getsource(source)
+            # An object with __call__ has no source of its own, but its class has.
+            code = inspect.getsource(source if hasattr(source, "__name__") else type(source))
         except (OSError, TypeError):
             ostream.print_warning(f"source code of {form} is not available")
     elif Path(source).suffix.lower() == ".json":

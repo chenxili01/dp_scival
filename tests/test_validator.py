@@ -2,6 +2,7 @@
 
 import contextlib
 import copy
+import functools
 import io
 import json
 import sys
@@ -509,6 +510,28 @@ class Validator(unittest.TestCase):
         )
         self.assertEqual(record["status"], "ERROR")
         self.assertIn("use a function with a name", record["error"])
+
+    def test_partial_is_refused_unless_named(self):
+        def scaled(info, positions, energy):
+            return energy, np.zeros_like(positions)
+
+        potential = functools.partial(scaled, energy=1.0)
+        record, _ = compute({"molecule": METHANOL, "potential": potential})
+        self.assertEqual(record["status"], "ERROR")
+        self.assertIn("use a function with a name", record["error"])
+        potential.__name__ = "scaled_1"
+        record, _ = compute({"molecule": METHANOL, "potential": potential})
+        self.assertEqual((record["status"], record["potential_name"]), ("PASS", "scaled_1"))
+
+    def test_callable_object_stores_the_code_of_its_class(self):
+        class Model:
+            def __call__(self, info, positions):
+                return 0.0, np.zeros_like(positions)
+
+        record, text = compute({"molecule": METHANOL, "potential": Model()})
+        self.assertEqual((record["status"], record["potential_name"]), ("PASS", "Model"))
+        self.assertIn("class Model:", record["potential_code"])
+        self.assertNotIn("is not available", text)
 
     def test_replacing_other_code_warns(self):
         def first():
