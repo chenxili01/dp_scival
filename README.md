@@ -122,4 +122,6 @@ See `examples/methanol_morse.json` for a complete file.
 - JSON has no improper torsions; use XML.
 - `potential_code` holds only the source of the potential function itself. If a helper function it calls or a
   closure parameter changes, there is no warning that the definition differs.
+- `versions` records xtb-python, not the underlying xtb library, so `migration=True` cannot detect a change of
+  the latter.
 - Tested on macOS and Linux, not on GPUs.
