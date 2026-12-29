@@ -389,7 +389,8 @@ class ForceFieldValidator:
 
         With ``migration=True`` only the computing environment may differ, not the program
         versions or the potential.
-        Returns ``{id: (status, message)}``; limits are in eV and eV/Å.
+        Returns ``{id: (status, message)}``; limits are in eV and eV/Å. Cases that could not be
+        run have no id and are listed as ERROR under their name.
         """
         stored, records = read_h5(path), self._usable()
         outcome = compare_records(
@@ -403,6 +404,12 @@ class ForceFieldValidator:
         for i in records.keys() - stored.keys():
             outcome[i] = ("ERROR", f"{path} has no record with this id")
             self.ostream.print_error(f"{i}: {outcome[i][1]}")
+        for record in self.records:
+            if record["status"] == "ERROR":
+                outcome[record["name"]] = ("ERROR", record["error"])
+                self.ostream.print_error(f"{record['name']}: {record['error']}")
+        for i in sorted(stored.keys() - records.keys()):
+            self.ostream.print_warning(f"{i}: in {path}, but there is no result to compare")
         self.ostream.flush()
         return outcome
 

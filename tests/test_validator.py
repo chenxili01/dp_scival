@@ -379,6 +379,27 @@ class Validator(unittest.TestCase):
                 validator.validate(METHANOL, Path(directory) / "m.xml")["status"], "PASS"
             )
 
+    def test_compare_reports_crashed_and_missing_cases(self):
+        def fine(info, positions):
+            return 0.0, np.zeros_like(positions)
+
+        def crash(info, positions):
+            raise RuntimeError("boom")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.h5"
+            validator = v.ForceFieldValidator(quiet())
+            old = validator.validate(METHANOL, fine)
+            validator.save(path)
+            crash.__name__ = "fine"  # the new version of the same potential
+            text = io.StringIO()
+            with contextlib.redirect_stdout(text):
+                validator = v.ForceFieldValidator()
+                validator.validate(METHANOL, crash, name="new version")
+                outcome = validator.compare(path)
+        self.assertEqual(outcome, {"new version": ("ERROR", "RuntimeError: boom")})
+        self.assertRegex(text.getvalue(), rf"\* Warning \* .*{old['id']}")
+
     def test_rewritten_formula_finds_its_baseline(self):
         terms = json.loads((EXAMPLES / "methanol_gaff.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as directory:
