@@ -11,6 +11,7 @@ Every potential becomes a function ``positions -> (energy, forces)`` in Å, eV a
 XML files use OpenMM units: nm, kJ/mol, radians.
 """
 
+import copy
 import inspect
 import io
 import json
@@ -68,7 +69,7 @@ def load_potential(source, info, platform_name="Reference", ostream=None):
         form = f"python:{potential_name(source)}"
 
         def evaluate(positions):
-            return source(info, positions)
+            return source(copy.deepcopy(info), positions)  # the function may change its input
 
         try:
             code = inspect.getsource(source)

@@ -530,6 +530,20 @@ class Validator(unittest.TestCase):
         self.assertEqual((old["id"], old["hash"]), (new["id"], new["hash"]))
         self.assertIn("* Warning * replaces a record", text)
 
+    def test_potential_cannot_change_the_input(self):
+        seen = []
+
+        def careless(info, positions):
+            seen.append(info["positions"][0][0])
+            info["positions"][0][0] += 1.0
+            info["elements"].reverse()
+            return 0.0, np.zeros_like(positions)
+
+        record, _ = compute({"molecule": METHANOL, "potential": careless})
+        self.assertEqual(record["input"]["molecule"], INFO)
+        self.assertEqual(record["id"], v.make_id(INFO, "careless"))
+        self.assertEqual(set(seen), {INFO["positions"][0][0]})
+
     def test_each_failed_case_is_kept(self):
         validator = v.ForceFieldValidator(quiet())
         for name in ("a.xyz", "b.xyz", "b.xyz"):
