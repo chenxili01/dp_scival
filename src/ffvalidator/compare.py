@@ -191,7 +191,7 @@ def compare_records(
 
 
 def main():
-    """Command line entry point; exits with 1 unless every record passes."""
+    """Command line entry point; exits with 1 unless there are records and all of them pass."""
     parser = argparse.ArgumentParser(description="Compare two h5 files record by record.")
     parser.add_argument("reference")
     parser.add_argument("new")
@@ -208,4 +208,6 @@ def main():
         args.force_limit,
         args.migration,
     )
+    if not result:
+        sys.exit("no records to compare")  # printed to stderr, exit code 1
     sys.exit(any(status != "PASS" for status, _ in result.values()))

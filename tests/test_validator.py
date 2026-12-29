@@ -4,15 +4,17 @@ import contextlib
 import copy
 import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
 from ffvalidator import potentials as p
 from ffvalidator import validator as v
-from ffvalidator.compare import assert_same, compare_records, read_h5, write_h5
+from ffvalidator.compare import assert_same, compare_records, main, read_h5, write_h5
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 METHANOL = v.read_molecule(EXAMPLES / "methanol.xyz")
@@ -614,6 +616,25 @@ class Compare(unittest.TestCase):
             outcome = compare_records(read_h5(old), read_h5(new), ostream=quiet())
         self.assertEqual(outcome[self.record["id"]][0], "FAIL")
         self.assertEqual(outcome[other["id"]][0], "ERROR")
+
+    def test_command_line_exit_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            empty, full = f"{directory}/empty.h5", f"{directory}/full.h5"
+            write_h5(empty, [])
+            write_h5(full, self.record)
+            for old, new, failed in (
+                (full, full, False),
+                (empty, empty, True),
+                (empty, full, True),
+                (full, empty, True),
+            ):
+                command = ["ffvalidator-compare", old, new]
+                with self.subTest(command[1:]), mock.patch.object(sys, "argv", command):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            with self.assertRaises(SystemExit) as stop:
+                                main()
+                    self.assertEqual(bool(stop.exception.code), failed)
 
     def test_migration_needs_the_same_versions(self):
         i = self.record["id"]
