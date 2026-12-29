@@ -120,4 +120,6 @@ See `examples/methanol_morse.json` for a complete file.
 - Scans are rigid.
 - `make_xml` sets all charges to zero.
 - JSON has no improper torsions; use XML.
+- `potential_code` holds only the source of the potential function itself. If a helper function it calls or a
+  closure parameter changes, there is no warning that the definition differs.
 - Tested on macOS and Linux, not on GPUs.
