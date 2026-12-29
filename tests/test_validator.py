@@ -128,6 +128,15 @@ class GradientCheck(unittest.TestCase):
         self.assertGreater(check["numerical_uncertainty"], 0.5)
         self.assertEqual(check["status"], "FAIL")
 
+    def test_kink_is_inconclusive(self):
+        # Central differences average the slopes -5 and 5 to the force 0.
+        def kink(x):
+            return 5 * abs(x[0, 0]), np.zeros_like(x)
+
+        check = v.check_gradient(kink, [np.zeros((2, 3))])
+        self.assertEqual(check["status"], "INCONCLUSIVE")
+        self.assertAlmostEqual(check["numerical_uncertainty"], 5)  # half of the slope jump
+
     def test_energy_jump_is_inconclusive(self):
         check = v.check_gradient(h2("step(r-0.08)"), [np.array([[0, 0, 0], [0.8, 0, 0]])])
         self.assertEqual(check["status"], "INCONCLUSIVE")

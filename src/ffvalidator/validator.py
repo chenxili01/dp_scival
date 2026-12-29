@@ -72,27 +72,34 @@ def check_gradient(potential, geometries, limit=1e-3, step=1e-3):
     """Compare forces with central differences of the energy.
 
     The error of central differences is proportional to ``step**2``, so the uncertainty of the
-    numerical gradient D is ``u = 4/3 |D(step) - D(step / 2)|``. With the deviation r of an atom,
-    the result is FAIL if ``r - u > limit`` for any atom, PASS if ``r + u <= limit`` for all
-    atoms, and INCONCLUSIVE otherwise.
+    numerical gradient D is ``u = 4/3 |D(step) - D(step / 2)|``. At a kink D averages the slopes
+    of both sides, so half of the slope jump is added to u. It is ``2 C(step / 2) - C(step)`` with
+    ``C(h) = [E(x + h) + E(x - h) - 2 E(x)] / h``, which vanishes for smooth energies.
+
+    With the deviation r of an atom, the result is FAIL if ``r - u > limit`` for any atom, PASS if
+    ``r + u <= limit`` for all atoms, and INCONCLUSIVE otherwise.
     """
 
-    def gradient(positions, h):
-        result = np.empty_like(positions)
+    def differences(positions, energy, h):
+        """Return D and C."""
+        first, second = np.empty_like(positions), np.empty_like(positions)
         for index in np.ndindex(positions.shape):
             plus, minus = positions.copy(), positions.copy()
             plus[index] += h
             minus[index] -= h
-            result[index] = (potential(plus)[0] - potential(minus)[0]) / (2 * h)
-        return result
+            above, below = potential(plus)[0], potential(minus)[0]
+            first[index] = (above - below) / (2 * h)
+            second[index] = ((above - energy) + (below - energy)) / h
+        return first, second
 
     deviation, uncertainty, largest_force = [], [], 0.0
     for positions in geometries:
-        forces = potential(positions)[1]
-        numerical = gradient(positions, step)
+        energy, forces = potential(positions)
+        numerical, second = differences(positions, energy, step)
+        numerical_half, second_half = differences(positions, energy, step / 2)
         deviation.append(np.linalg.norm(forces + numerical, axis=1))
-        change = numerical - gradient(positions, step / 2)
-        uncertainty.append(4 / 3 * np.linalg.norm(change, axis=1))
+        error = 4 / 3 * abs(numerical - numerical_half) + abs(2 * second_half - second) / 2
+        uncertainty.append(np.linalg.norm(error, axis=1))
         largest_force = max(largest_force, float(np.linalg.norm(forces, axis=1).max()))
     deviation, uncertainty = np.array(deviation), np.array(uncertainty)
     if (deviation - uncertainty > limit).any():
