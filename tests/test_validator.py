@@ -520,6 +520,17 @@ class Compare(unittest.TestCase):
         ):
             assert_same(self.record, two)
 
+    def test_nan_is_an_error(self):
+        i = self.record["id"]
+        for change in ({"energy": np.nan}, {"force": np.nan}, {"energy": np.inf}):
+            bad = self.changed(**change)
+            for reference, record in ((self.record, bad), (bad, self.record), (bad, bad)):
+                with self.subTest(change):
+                    with self.assertRaises(ValueError):
+                        assert_same(reference, record)
+                    outcome = compare_records({i: reference}, {i: record}, ostream=quiet())
+                    self.assertEqual(outcome[i][0], "ERROR")
+
     def test_different_input_is_not_comparable(self):
         other, _ = compute({"molecule": ACETATE, "potential": "xtb"})
         with self.assertRaises(ValueError):

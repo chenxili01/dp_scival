@@ -99,6 +99,8 @@ def assert_same(reference, record, energy_limit=1e-4, force_limit=1e-3):
         raise ValueError(f"different calculations: {reference['id']} and {record['id']}")
     energy = abs(record["energy"] - reference["energy"])
     forces = np.linalg.norm(np.subtract(record["forces"], reference["forces"]), axis=1)
+    if not (np.isfinite(energy) and np.isfinite(forces).all()):  # NaN is never above a limit
+        raise ValueError("the energy or force difference is not finite")
     atom = int(forces.argmax())
     elements = reference["input"]["molecule"]["elements"]
     text = (
