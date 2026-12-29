@@ -124,4 +124,6 @@ See `examples/methanol_morse.json` for a complete file.
   closure parameter changes, there is no warning that the definition differs.
 - `versions` records xtb-python, not the underlying xtb library, so `migration=True` cannot detect a change of
   the latter.
+- `validator.force_limit` applies to the checks only. Set the tolerances of a comparison with
+  `compare(path, energy_limit=..., force_limit=...)`.
 - Tested on macOS and Linux, not on GPUs.
