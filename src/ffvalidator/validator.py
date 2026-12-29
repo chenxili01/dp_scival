@@ -451,8 +451,11 @@ class ForceFieldValidator:
             self.ostream.print_error(f"{name}: {message}")
             record = {"name": name, "status": "ERROR", "error": message}
         for old in self.records:
-            if "id" in record and old.get("id") == record["id"] and old["hash"] != record["hash"]:
-                self.ostream.print_warning("replaces a record with the same id but other input")
+            if "id" in record and old.get("id") == record["id"]:
+                if any(old[key] != record[key] for key in ("hash", "potential_code")):
+                    self.ostream.print_warning(
+                        "replaces a record with the same id but other input or code"
+                    )
         self.ostream.flush()
         self.records = [
             old
@@ -468,6 +471,8 @@ class ForceFieldValidator:
         unknown = case.keys() - {"name", "molecule", "potential", "scans", "external_field"}
         if unknown:
             raise ValueError(f"unknown case entries {sorted(unknown)}")
+        if potential_name(case["potential"]) == "<lambda>":
+            raise ValueError("a lambda has no name for the id, use a function with a name (def)")
         info = describe(self._molecule(case["molecule"]))
         positions = np.array(info["positions"])
         scans = prepare_scans(info, case.get("scans"))

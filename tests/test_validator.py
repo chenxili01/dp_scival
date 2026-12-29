@@ -503,6 +503,33 @@ class Validator(unittest.TestCase):
         _, text = compute(validator_cases)
         self.assertIn("* Warning * replaces a record", text)
 
+    def test_lambda_is_refused(self):
+        record, _ = compute(
+            {"molecule": METHANOL, "potential": lambda info, x: (0.0, np.zeros_like(x))}
+        )
+        self.assertEqual(record["status"], "ERROR")
+        self.assertIn("use a function with a name", record["error"])
+
+    def test_replacing_other_code_warns(self):
+        def first():
+            def same(info, positions):
+                return 0.0, np.zeros_like(positions)
+
+            return same
+
+        def second():
+            def same(info, positions):
+                return 1.0, np.zeros_like(positions)
+
+            return same
+
+        cases = [{"molecule": METHANOL, "potential": f} for f in (first(), first(), second())]
+        _, text = compute(cases[:2])
+        self.assertNotIn("replaces a record", text)
+        (old, _, new), text = compute(cases)
+        self.assertEqual((old["id"], old["hash"]), (new["id"], new["hash"]))
+        self.assertIn("* Warning * replaces a record", text)
+
     def test_each_failed_case_is_kept(self):
         validator = v.ForceFieldValidator(quiet())
         for name in ("a.xyz", "b.xyz", "b.xyz"):
