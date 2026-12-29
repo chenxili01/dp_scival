@@ -71,8 +71,10 @@ def describe(molecule):
 def check_gradient(potential, geometries, limit=1e-3, step=1e-3):
     """Compare forces with central differences of the energy.
 
-    The change of the numerical gradient between ``step`` and ``step / 2`` measures how far it
-    can be trusted. If that exceeds the limit, the result is INCONCLUSIVE.
+    The error of central differences is proportional to ``step**2``, so the uncertainty of the
+    numerical gradient D is ``u = 4/3 |D(step) - D(step / 2)|``. With the deviation r of an atom,
+    the result is FAIL if ``r - u > limit`` for any atom, PASS if ``r + u <= limit`` for all
+    atoms, and INCONCLUSIVE otherwise.
     """
 
     def gradient(positions, h):
@@ -84,25 +86,25 @@ def check_gradient(potential, geometries, limit=1e-3, step=1e-3):
             result[index] = (potential(plus)[0] - potential(minus)[0]) / (2 * h)
         return result
 
-    deviation, uncertainty, largest_force = [], 0.0, 0.0
+    deviation, uncertainty, largest_force = [], [], 0.0
     for positions in geometries:
         forces = potential(positions)[1]
         numerical = gradient(positions, step)
         deviation.append(np.linalg.norm(forces + numerical, axis=1))
-        change = np.linalg.norm(numerical - gradient(positions, step / 2), axis=1)
-        uncertainty = max(uncertainty, float(change.max()))
+        change = numerical - gradient(positions, step / 2)
+        uncertainty.append(4 / 3 * np.linalg.norm(change, axis=1))
         largest_force = max(largest_force, float(np.linalg.norm(forces, axis=1).max()))
-    deviation = np.array(deviation)
-    if uncertainty > limit:
-        status = "INCONCLUSIVE"
+    deviation, uncertainty = np.array(deviation), np.array(uncertainty)
+    if (deviation - uncertainty > limit).any():
+        status = "FAIL"
     else:
-        status = "PASS" if deviation.max() <= limit else "FAIL"
+        status = "PASS" if (deviation + uncertainty <= limit).all() else "INCONCLUSIVE"
     return {
         "status": status,
         "max_deviation": float(deviation.max()),
         "atom": int(np.unravel_index(deviation.argmax(), deviation.shape)[1]),
         "deviation_per_atom": deviation.max(axis=0).tolist(),  # worst geometry of each atom
-        "numerical_uncertainty": uncertainty,
+        "numerical_uncertainty": float(uncertainty.max()),
         "max_force": largest_force,
         "limit": limit,
         "geometries": len(deviation),

@@ -99,6 +99,33 @@ class GradientCheck(unittest.TestCase):
         over = [i for i, d in enumerate(check["deviation_per_atom"]) if d > check["limit"]]
         self.assertEqual(over, [4])
 
+    def test_status_includes_the_uncertainty(self):
+        def cubic(c, error=0.0):
+            # At x = 0: D(h) = c*h^2 and dE/dx = 0, so deviation = uncertainty = c*h^2.
+            def potential(x):
+                forces = np.zeros_like(x)
+                forces[0, 0] = -3 * c * x[0, 0] ** 2 + error
+                return c * x[0, 0] ** 3, forces
+
+            return v.check_gradient(potential, [np.zeros((2, 3))])
+
+        check = cubic(600)
+        self.assertAlmostEqual(check["max_deviation"], 6e-4)
+        self.assertAlmostEqual(check["numerical_uncertainty"], 6e-4)
+        self.assertEqual(check["status"], "INCONCLUSIVE")  # 6e-4 + 6e-4 > 1e-3
+        self.assertEqual(cubic(400)["status"], "PASS")
+        self.assertEqual(cubic(13000, error=940)["status"], "FAIL")
+
+    def test_unreliable_atom_does_not_hide_a_wrong_one(self):
+        def potential(x):  # a steep but correct term on atom 0, a wrong force on atom 1
+            forces = np.zeros_like(x)
+            forces[0, 0], forces[1, 0] = -3e6 * x[0, 0] ** 2, 0.5
+            return 1e6 * x[0, 0] ** 3, forces
+
+        check = v.check_gradient(potential, [np.zeros((2, 3))])
+        self.assertGreater(check["numerical_uncertainty"], 0.5)
+        self.assertEqual(check["status"], "FAIL")
+
     def test_energy_jump_is_inconclusive(self):
         check = v.check_gradient(h2("step(r-0.08)"), [np.array([[0, 0, 0], [0.8, 0, 0]])])
         self.assertEqual(check["status"], "INCONCLUSIVE")
